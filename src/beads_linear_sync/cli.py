@@ -1,0 +1,146 @@
+"""CLI entry point for beads-linear-sync."""
+
+import argparse
+import sys
+from pathlib import Path
+
+from beads_linear_sync.beads_store import BeadsStore
+from beads_linear_sync.exceptions import BeadsError, ConfigurationError
+from beads_linear_sync.logger import setup_logger
+
+
+def create_parser() -> argparse.ArgumentParser:
+    """
+    Create and configure the argument parser.
+
+    Returns:
+        Configured ArgumentParser instance.
+    """
+    parser = argparse.ArgumentParser(
+        prog="beads-linear-sync",
+        description="Sync Beads issues with Linear project tracker",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # One-way push from Beads to Linear
+  beads-linear-sync --mode push
+
+  # Two-way sync (pull from Linear, then push from Beads)
+  beads-linear-sync --mode pull-push
+
+  # Dry-run to see what would be synced
+  beads-linear-sync --mode push --dry-run
+
+  # Custom paths
+  beads-linear-sync --mode push --beads-jsonl .beads/issues.jsonl --state-file .beads/sync_state.json
+        """,
+    )
+
+    parser.add_argument(
+        "--mode",
+        required=True,
+        choices=["push", "pull-push"],
+        help=(
+            "Sync mode: 'push' for one-way Beads -> Linear sync, "
+            "'pull-push' for two-way sync (fetch Linear changes first, then push Beads changes)"
+        ),
+    )
+
+    parser.add_argument(
+        "--beads-jsonl",
+        type=Path,
+        default=None,
+        help=(
+            "Path to Beads issues.jsonl file. "
+            "If not specified, auto-detects from .beads/metadata.json"
+        ),
+    )
+
+    parser.add_argument(
+        "--state-file",
+        type=Path,
+        default=Path(".beads/linear_sync_state.json"),
+        help=(
+            "Path to sync state file that tracks last sync timestamps and hashes "
+            "(default: .beads/linear_sync_state.json)"
+        ),
+    )
+
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be synced without making any actual changes to Linear or Beads",
+    )
+
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose output for debugging and detailed sync information",
+    )
+
+    return parser
+
+
+def main() -> int:
+    """
+    Main entry point for the CLI.
+
+    Returns:
+        Exit code (0 for success, 1 for error).
+    """
+    parser = create_parser()
+    args = parser.parse_args()
+
+    # Initialize logger with verbose mode if requested
+    logger = setup_logger("beads_linear_sync", verbose=args.verbose)
+
+    try:
+        # Auto-detect beads-jsonl if not provided
+        beads_jsonl = args.beads_jsonl
+        if beads_jsonl is None:
+            logger.debug("Auto-detecting Beads JSONL path from metadata")
+            detected_path = BeadsStore.detect_jsonl_path()
+            if detected_path is None:
+                raise ConfigurationError(
+                    "Could not auto-detect Beads JSONL path. "
+                    "Please specify --beads-jsonl explicitly."
+                )
+            beads_jsonl = detected_path
+            logger.debug(f"Detected Beads JSONL path: {beads_jsonl}")
+
+        # Validate that beads-jsonl exists
+        if not beads_jsonl.exists():
+            raise BeadsError(f"Beads JSONL file not found: {beads_jsonl}")
+
+        # Log parsed configuration
+        logger.info("Beads <-> Linear Sync")
+        logger.info("=" * 50)
+        logger.info(f"Mode:            {args.mode}")
+        logger.info(f"Beads JSONL:     {beads_jsonl}")
+        logger.info(f"State file:      {args.state_file}")
+        logger.info(f"Dry-run:         {args.dry_run}")
+        logger.info(f"Verbose:         {args.verbose}")
+        logger.info("=" * 50)
+
+        if args.dry_run:
+            logger.info("\n[DRY-RUN MODE] No changes will be made")
+
+        # TODO: Actual sync logic will be implemented in future tasks
+        logger.warning("Sync logic not yet implemented")
+
+        return 0
+
+    except ConfigurationError as e:
+        logger.error(f"Configuration error: {e}")
+        return 1
+    except BeadsError as e:
+        logger.error(f"Beads error: {e}")
+        return 1
+    except Exception as e:
+        logger.critical(f"Unexpected error: {e}", exc_info=args.verbose)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
