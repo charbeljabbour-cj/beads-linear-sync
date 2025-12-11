@@ -149,11 +149,42 @@ def main() -> int:
                 return 1 if len(result.failed) == result.total_processed else 0
 
         elif args.mode == "pull-push":
-            # Phase 2: Two-way sync (not yet implemented)
-            logger.warning("pull-push mode not yet implemented (Phase 2)")
-            logger.info("Running push-only for now...")
-            result = sync_engine.push()
-            logger.info(f"\nSync complete: {result.summary()}")
+            # Phase 2: Two-way sync (pull then push)
+            logger.info("\nStarting two-way sync (Linear → Beads, then Beads → Linear)...")
+
+            # First, pull changes from Linear
+            logger.info("\n[1/2] Pulling changes from Linear...")
+            pull_result = sync_engine.pull()
+            logger.info(f"Pull complete: {pull_result.summary()}")
+
+            # Report pull failures
+            if pull_result.failed:
+                logger.warning("\nFailed to pull:")
+                for beads_id, error in pull_result.failed:
+                    logger.warning(f"  - {beads_id}: {error}")
+
+            # Then, push changes to Linear
+            logger.info("\n[2/2] Pushing changes to Linear...")
+            push_result = sync_engine.push()
+            logger.info(f"Push complete: {push_result.summary()}")
+
+            # Report push failures
+            if push_result.failed:
+                logger.warning("\nFailed to push:")
+                for beads_id, error in push_result.failed:
+                    logger.warning(f"  - {beads_id}: {error}")
+
+            # Combined summary
+            logger.info("\n" + "=" * 50)
+            logger.info("Two-way sync complete")
+            logger.info(f"  Pull:  {pull_result.summary()}")
+            logger.info(f"  Push:  {push_result.summary()}")
+            logger.info("=" * 50)
+
+            # Return error code if any failures occurred
+            total_failed = len(pull_result.failed) + len(push_result.failed)
+            total_processed = pull_result.total_processed + push_result.total_processed
+            return 1 if total_failed > 0 and total_failed == total_processed else 0
 
         return 0
 

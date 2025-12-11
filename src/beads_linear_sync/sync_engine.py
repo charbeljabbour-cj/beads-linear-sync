@@ -11,10 +11,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .beads_store import BeadsIssue, BeadsStore
+from .conflict_resolver import resolve_conflict
 from .exceptions import LinearSyncError
-from .linear_client import LinearClient
+from .linear_client import LinearClient, LinearIssue
 from .logger import get_logger
-from .status_mapping import beads_status_to_linear_state_with_fallback
+from .status_mapping import beads_status_to_linear_state_with_fallback, linear_state_to_beads_status
 from .sync_state import SyncState
 
 
@@ -26,6 +27,7 @@ class SyncResult:
     updated: list[str] = field(default_factory=lambda: [])  # Beads IDs of updated issues
     skipped: list[str] = field(default_factory=lambda: [])  # Beads IDs skipped (no changes)
     failed: list[tuple[str, str]] = field(default_factory=lambda: [])  # (Beads ID, error)
+    pulled: list[str] = field(default_factory=lambda: [])  # Beads IDs pulled from Linear
 
     @property
     def total_processed(self) -> int:
@@ -45,6 +47,8 @@ class SyncResult:
             f"Skipped: {len(self.skipped)}",
             f"Failed: {len(self.failed)}",
         ]
+        if self.pulled:
+            lines.insert(2, f"Pulled: {len(self.pulled)}")
         return ", ".join(lines)
 
 
@@ -141,6 +145,159 @@ class SyncEngine:
         self.logger.info(f"Push complete: {result.summary()}")
         return result
 
+    def pull(self) -> SyncResult:
+        """Pull changes from Linear to Beads (Phase 2).
+
+        For each Linear issue that has been updated:
+        1. Find matching Beads issue via external_ref mapping
+        2. Use conflict resolution to determine if Linear or Beads wins
+        3. If Linear wins, update Beads issue with Linear's data
+        4. Update sync state after successful pull
+
+        Returns:
+            SyncResult with counts of pulled, skipped, and failed issues
+        """
+        result = SyncResult()
+
+        # Load sync state
+        self.sync_state.load()
+
+        # Get last sync timestamp
+        last_sync = self.sync_state.get_last_sync()
+        if last_sync is None:
+            # First sync - use epoch as starting point
+            last_sync = datetime.fromtimestamp(0, tz=UTC)
+            self.logger.info("No previous sync found, fetching all Linear issues")
+        else:
+            self.logger.info(f"Fetching Linear issues updated since {last_sync.isoformat()}")
+
+        # Fetch Linear issues updated since last sync
+        try:
+            linear_issues = self.linear_client.fetch_issues_updated_since(last_sync)
+            self.logger.info(f"Found {len(linear_issues)} Linear issues to process")
+        except Exception as e:
+            self.logger.error(f"Failed to fetch Linear issues: {e}")
+            raise LinearSyncError(f"Failed to fetch Linear issues: {e}") from e
+
+        # Build reverse mapping: linear_id -> beads_id
+        beads_issues = self.beads_store.read_issues()
+        linear_to_beads: dict[str, str] = {}
+        for beads_issue in beads_issues:
+            external_ref = beads_issue.get("external_ref")
+            linear_id = self._extract_linear_id(external_ref)
+            if linear_id:
+                beads_id = beads_issue.get("id", "")
+                if beads_id:
+                    linear_to_beads[linear_id] = beads_id
+
+        self.logger.debug(f"Built reverse mapping for {len(linear_to_beads)} Linear issues")
+
+        # Process each Linear issue
+        for linear_issue in linear_issues:
+            linear_id = linear_issue["id"]
+            linear_identifier = linear_issue["identifier"]
+
+            # Find matching Beads issue
+            beads_id = linear_to_beads.get(linear_id)
+            if not beads_id:
+                self.logger.debug(
+                    f"Linear issue {linear_identifier} has no matching Beads issue, skipping"
+                )
+                continue
+
+            # Get Beads issue
+            beads_issue = self.beads_store.get_issue_by_id(beads_id)
+            if not beads_issue:
+                self.logger.warning(
+                    f"Beads issue {beads_id} not found (mapped from Linear {linear_identifier})"
+                )
+                result.failed.append((beads_id, "Beads issue not found"))
+                continue
+
+            try:
+                self._pull_issue(beads_issue, linear_issue, result)
+            except Exception as e:
+                self.logger.error(f"Failed to pull issue {beads_id} from Linear: {e}")
+                result.failed.append((beads_id, str(e)))
+
+        # Update sync state
+        if not self.dry_run and len(result.pulled) > 0:
+            self.sync_state.set_last_sync(datetime.now(UTC))
+            self.sync_state.save()
+            self.logger.info("Sync state saved after pull")
+
+        self.logger.info(f"Pull complete: {result.summary()}")
+        return result
+
+    def _pull_issue(
+        self, beads_issue: BeadsIssue, linear_issue: LinearIssue, result: SyncResult
+    ) -> None:
+        """Pull a single Linear issue to Beads if Linear wins conflict resolution.
+
+        Args:
+            beads_issue: Beads issue to potentially update
+            linear_issue: Linear issue data
+            result: SyncResult to update
+        """
+        beads_id = beads_issue.get("id", "unknown")
+        linear_identifier = linear_issue["identifier"]
+
+        # Get timestamps for conflict resolution
+        beads_updated_at = beads_issue.get("updated_at")
+        linear_updated_at = linear_issue["updatedAt"]
+
+        # Resolve conflict
+        winner = resolve_conflict(beads_updated_at, linear_updated_at)
+
+        if winner == "beads":
+            self.logger.debug(
+                f"Beads issue {beads_id} is newer than Linear {linear_identifier}, skipping pull"
+            )
+            result.skipped.append(beads_id)
+            return
+
+        # Linear wins - update Beads
+        self.logger.info(
+            f"Linear issue {linear_identifier} is newer, updating Beads issue {beads_id}"
+        )
+
+        if self.dry_run:
+            self.logger.info(
+                f"[DRY-RUN] Would update Beads issue {beads_id} from Linear {linear_identifier}"
+            )
+            result.pulled.append(beads_id)
+            return
+
+        # Update Beads issue with Linear data
+        beads_issue["title"] = linear_issue["title"]
+        beads_issue["description"] = linear_issue.get("description") or ""
+        beads_issue["updated_at"] = linear_updated_at
+
+        # Map Linear state to Beads status
+        linear_state_name = linear_issue["state"]["name"]
+        beads_status = linear_state_to_beads_status(linear_state_name)
+
+        if beads_status:
+            beads_issue["status"] = beads_status
+        else:
+            self.logger.warning(
+                f"Unknown Linear state '{linear_state_name}' for issue {linear_identifier}, "
+                f"keeping Beads status as '{beads_issue.get('status', 'open')}'"
+            )
+
+        # Write updated issue back to Beads
+        try:
+            self.beads_store.write_issue(beads_issue)
+            self.logger.info(f"Updated Beads issue {beads_id} from Linear {linear_identifier}")
+            result.pulled.append(beads_id)
+
+            # Update issue hash in sync state
+            current_hash = self.sync_state.compute_issue_hash(beads_issue)
+            self.sync_state.set_issue_hash(beads_id, current_hash)
+
+        except Exception as e:
+            raise LinearSyncError(f"Failed to write Beads issue {beads_id}") from e
+
     def _sync_issue(self, issue: BeadsIssue, result: SyncResult) -> bool:
         """Sync a single Beads issue to Linear.
 
@@ -236,9 +393,7 @@ class SyncEngine:
         except Exception as e:
             raise LinearSyncError(f"Failed to create Linear issue for {beads_id}") from e
 
-    def _update_linear_issue(
-        self, issue: BeadsIssue, linear_id: str, result: SyncResult
-    ) -> bool:
+    def _update_linear_issue(self, issue: BeadsIssue, linear_id: str, result: SyncResult) -> bool:
         """Update an existing Linear issue if Beads content changed.
 
         Args:
