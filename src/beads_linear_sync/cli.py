@@ -5,8 +5,10 @@ import sys
 from pathlib import Path
 
 from beads_linear_sync.beads_store import BeadsStore
-from beads_linear_sync.exceptions import BeadsError, ConfigurationError
+from beads_linear_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
+from beads_linear_sync.linear_client import LinearAPIError
 from beads_linear_sync.logger import setup_logger
+from beads_linear_sync.sync_engine import create_sync_engine
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -126,8 +128,32 @@ def main() -> int:
         if args.dry_run:
             logger.info("\n[DRY-RUN MODE] No changes will be made")
 
-        # TODO: Actual sync logic will be implemented in future tasks
-        logger.warning("Sync logic not yet implemented")
+        # Create sync engine
+        sync_engine = create_sync_engine(
+            beads_jsonl=beads_jsonl,
+            state_file=args.state_file,
+            dry_run=args.dry_run,
+        )
+
+        # Execute sync based on mode
+        if args.mode == "push":
+            logger.info("\nStarting push sync (Beads → Linear)...")
+            result = sync_engine.push()
+            logger.info(f"\nSync complete: {result.summary()}")
+
+            # Report failures
+            if result.failed:
+                logger.warning("\nFailed issues:")
+                for beads_id, error in result.failed:
+                    logger.warning(f"  - {beads_id}: {error}")
+                return 1 if len(result.failed) == result.total_processed else 0
+
+        elif args.mode == "pull-push":
+            # Phase 2: Two-way sync (not yet implemented)
+            logger.warning("pull-push mode not yet implemented (Phase 2)")
+            logger.info("Running push-only for now...")
+            result = sync_engine.push()
+            logger.info(f"\nSync complete: {result.summary()}")
 
         return 0
 
@@ -136,6 +162,12 @@ def main() -> int:
         return 1
     except BeadsError as e:
         logger.error(f"Beads error: {e}")
+        return 1
+    except LinearAPIError as e:
+        logger.error(f"Linear API error: {e}")
+        return 1
+    except LinearSyncError as e:
+        logger.error(f"Sync error: {e}")
         return 1
     except Exception as e:
         logger.critical(f"Unexpected error: {e}", exc_info=args.verbose)

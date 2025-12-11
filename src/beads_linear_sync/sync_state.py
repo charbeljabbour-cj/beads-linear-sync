@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -136,7 +137,7 @@ class SyncState:
         """
         self.issue_hashes[beads_id] = hash_value
 
-    def compute_issue_hash(self, issue_dict: dict[str, Any]) -> str:
+    def compute_issue_hash(self, issue_dict: Mapping[str, Any]) -> str:
         """Compute SHA256 hash of relevant issue fields.
 
         Only includes fields that matter for sync to avoid false positives
@@ -167,7 +168,7 @@ class SyncState:
         hash_obj = hashlib.sha256(stable_json.encode("utf-8"))
         return hash_obj.hexdigest()
 
-    def has_changed(self, beads_id: str, issue_dict: dict[str, Any]) -> bool:
+    def has_changed(self, beads_id: str, issue_dict: Mapping[str, Any]) -> bool:
         """Check if issue has changed since last sync.
 
         Compares current hash vs stored hash.
@@ -238,7 +239,7 @@ class SyncState:
         """
         self.linear_mappings.pop(beads_id, None)
 
-    def compute_combined_hash(self, beads_issues: list[dict[str, Any]]) -> str:
+    def compute_combined_hash(self, beads_issues: Sequence[Mapping[str, Any]]) -> str:
         """Compute a combined hash of all Beads issues.
 
         This is used to detect if any issues have changed since the last push,
@@ -261,7 +262,7 @@ class SyncState:
         hash_obj = hashlib.sha256(combined_hash_input.encode("utf-8"))
         return hash_obj.hexdigest()
 
-    def should_skip_push(self, beads_issues: list[dict[str, Any]]) -> bool:
+    def should_skip_push(self, beads_issues: Sequence[Mapping[str, Any]]) -> bool:
         """Check if push operation should be skipped due to no changes.
 
         Compares the combined hash of current issues with the stored hash
@@ -283,7 +284,7 @@ class SyncState:
         # Compare with stored hash
         return current_hash == self.last_beads_push_hash
 
-    def update_push_hash(self, beads_issues: list[dict[str, Any]]) -> None:
+    def update_push_hash(self, beads_issues: Sequence[Mapping[str, Any]]) -> None:
         """Update the stored push hash after a successful push.
 
         Args:
