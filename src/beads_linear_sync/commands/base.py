@@ -30,6 +30,7 @@ class CommandContext:
     state_file: Path = Path(".beads/linear_sync_state.json")
     dry_run: bool = False
     verbose: bool = False
+    force: bool = False
 
 
 class BaseCommand(ABC):
@@ -90,6 +91,7 @@ class BaseCommand(ABC):
             state_file=getattr(args, "state_file", Path(".beads/linear_sync_state.json")),
             dry_run=getattr(args, "dry_run", False),
             verbose=getattr(args, "verbose", False),
+            force=getattr(args, "force", False),
         )
 
     def setup_logging(self, verbose: bool) -> None:
@@ -146,6 +148,7 @@ class BaseCommand(ABC):
             beads_jsonl=beads_jsonl,
             state_file=ctx.state_file,
             dry_run=ctx.dry_run,
+            force=ctx.force,
         )
 
     def print_header(self, title: str, ctx: CommandContext) -> None:
@@ -198,6 +201,12 @@ def add_common_arguments(parser: ArgumentParser) -> None:
         "--dry-run",
         action="store_true",
         help="Show what would be synced without making any actual changes",
+    )
+
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force sync even if no changes detected (useful to re-write external_ref)",
     )
 
     parser.add_argument(

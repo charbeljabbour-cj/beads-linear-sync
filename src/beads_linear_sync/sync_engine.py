@@ -13,7 +13,7 @@ from pathlib import Path
 from .beads_store import BeadsIssue, BeadsStore
 from .conflict_resolver import resolve_conflict
 from .exceptions import LinearSyncError
-from .linear_client import LinearClient, LinearIssue
+from .linear_client import LinearAPIError, LinearClient, LinearIssue
 from .logger import get_logger
 from .status_mapping import beads_status_to_linear_state_with_fallback, linear_state_to_beads_status
 from .sync_state import SyncState
@@ -64,6 +64,7 @@ class SyncEngine:
         linear_client: LinearClient,
         sync_state: SyncState,
         dry_run: bool = False,
+        force: bool = False,
     ) -> None:
         """Initialize the sync engine.
 
@@ -72,11 +73,13 @@ class SyncEngine:
             linear_client: LinearClient instance for Linear API calls
             sync_state: SyncState instance for tracking sync state
             dry_run: If True, don't make any actual changes
+            force: If True, force sync even if no changes detected
         """
         self.beads_store = beads_store
         self.linear_client = linear_client
         self.sync_state = sync_state
         self.dry_run = dry_run
+        self.force = force
         self.logger = get_logger(f"{__name__}.SyncEngine")
 
         # Cache workflow states on first use
@@ -112,11 +115,15 @@ class SyncEngine:
         self.logger.info(f"Found {len(beads_issues)} Beads issues to process")
 
         # Check if we can skip the entire push (no changes)
-        if self.sync_state.should_skip_push(beads_issues):
+        if not self.force and self.sync_state.should_skip_push(beads_issues):
             self.logger.info("No changes detected since last push, skipping sync")
+            self.logger.info("Use --force to sync anyway")
             for issue in beads_issues:
                 result.skipped.append(issue.get("id", "unknown"))
             return result
+
+        if self.force:
+            self.logger.info("Force mode enabled - syncing all issues")
 
         # Process each issue
         for issue in beads_issues:
@@ -396,18 +403,20 @@ class SyncEngine:
     def _update_linear_issue(self, issue: BeadsIssue, linear_id: str, result: SyncResult) -> bool:
         """Update an existing Linear issue if Beads content changed.
 
+        If the Linear issue was deleted, clears the mapping and re-creates it.
+
         Args:
             issue: Beads issue to sync
             linear_id: Linear issue ID to update
             result: SyncResult to update
 
         Returns:
-            True if updated, False if skipped (no changes)
+            True if updated/created, False if skipped (no changes)
         """
         beads_id = issue.get("id", "unknown")
 
-        # Check if issue has changed since last sync
-        if not self.sync_state.has_changed(beads_id, issue):
+        # Check if issue has changed since last sync (skip if force mode)
+        if not self.force and not self.sync_state.has_changed(beads_id, issue):
             self.logger.debug(f"Issue {beads_id} unchanged, skipping")
             result.skipped.append(beads_id)
             return False
@@ -439,6 +448,22 @@ class SyncEngine:
             self.logger.info(f"Updated Linear issue {linear_id}")
             result.updated.append(beads_id)
             return True
+
+        except LinearAPIError as e:
+            # Check if the issue was deleted from Linear (404 or similar error)
+            error_msg = str(e).lower()
+            if "not found" in error_msg or "404" in error_msg or "entity not found" in error_msg:
+                self.logger.warning(
+                    f"Linear issue {linear_id} not found (may have been deleted). "
+                    f"Re-creating for Beads issue {beads_id}..."
+                )
+                # Clear the old mapping and external_ref
+                self.sync_state.remove_linear_mapping(beads_id)
+                issue.pop("external_ref", None)
+                # Create a new Linear issue
+                return self._create_linear_issue(issue, result)
+            else:
+                raise LinearSyncError(f"Failed to update Linear issue {linear_id}") from e
 
         except Exception as e:
             raise LinearSyncError(f"Failed to update Linear issue {linear_id}") from e
@@ -511,6 +536,7 @@ def create_sync_engine(
     beads_jsonl: Path | None = None,
     state_file: Path | None = None,
     dry_run: bool = False,
+    force: bool = False,
     linear_client: LinearClient | None = None,
 ) -> SyncEngine:
     """Factory function to create a configured SyncEngine.
@@ -519,6 +545,7 @@ def create_sync_engine(
         beads_jsonl: Path to Beads JSONL file (auto-detects if None)
         state_file: Path to sync state file (defaults to .beads/linear_sync_state.json)
         dry_run: If True, don't make actual changes
+        force: If True, force sync even if no changes detected
         linear_client: Optional pre-configured LinearClient (created if None)
 
     Returns:
@@ -556,4 +583,5 @@ def create_sync_engine(
         linear_client=linear_client,
         sync_state=sync_state,
         dry_run=dry_run,
+        force=force,
     )

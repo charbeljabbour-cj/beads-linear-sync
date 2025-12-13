@@ -27,3 +27,6 @@ beads.right.meta.json
 !issues.jsonl
 !metadata.json
 !config.json
+
+# Contains API key - do not commit
+linear_sync.toml
