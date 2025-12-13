@@ -298,29 +298,32 @@ your project's own .env file."""
         print("\nThis wizard will configure your Linear integration.")
         print("Configuration will be saved to: .beads/linear_sync.toml\n")
 
-        # Step 1: Get API key
+        # Step 1: Get and verify API key (with retry)
         print("-" * 40)
         print("Step 1: Linear API Key")
         print("-" * 40)
         print("\nGet your API key from: Linear -> Settings -> API -> Personal API keys")
-        print("(Input is hidden for security)\n")
+        print("(Input is hidden for security)")
+        print("Press Ctrl+C or enter empty key to cancel.\n")
 
-        api_key = self._prompt_api_key()
-        if not api_key:
-            print("\nAPI key is required. Setup cancelled.")
-            return 1
+        client = None
+        while True:
+            api_key = self._prompt_api_key()
+            if not api_key:
+                print("\nSetup cancelled.")
+                return 1
 
-        # Verify API key
-        print("\nVerifying API key...")
-        try:
-            # Create client with explicit API key (bypass config)
-            client = LinearClient(api_key=api_key, use_config=False)
-            viewer = client.verify_api_key()
-            print(f"  Authenticated as: {viewer['name']} ({viewer['email']})")
-        except LinearAPIError as e:
-            print(f"\n  ERROR: Invalid API key - {e}")
-            print("  Please check your API key and try again.")
-            return 1
+            # Verify API key
+            print("\nVerifying API key...")
+            try:
+                # Create client with explicit API key (bypass config)
+                client = LinearClient(api_key=api_key, use_config=False)
+                viewer = client.verify_api_key()
+                print(f"  Authenticated as: {viewer['name']} ({viewer['email']})")
+                break  # Success - exit loop
+            except LinearAPIError as e:
+                print(f"\n  ERROR: Invalid API key - {e}")
+                print("  Please try again (or press Enter to cancel).\n")
 
         # Step 2: Select team
         print("\n" + "-" * 40)
