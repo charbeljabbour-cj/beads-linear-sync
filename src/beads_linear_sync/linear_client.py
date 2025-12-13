@@ -37,6 +37,14 @@ class LinearViewer(TypedDict):
     email: str
 
 
+class LinearLabel(TypedDict):
+    """Linear label data."""
+
+    id: str
+    name: str
+    color: str
+
+
 class LinearIssue(TypedDict):
     """Linear issue response data."""
 
@@ -65,6 +73,8 @@ class IssueCreateInput(TypedDict):
     stateId: NotRequired[str]
     projectId: NotRequired[str]
     priority: NotRequired[int]
+    labelIds: NotRequired[list[str]]
+    parentId: NotRequired[str]
 
 
 class IssueUpdateInput(TypedDict):
@@ -74,6 +84,8 @@ class IssueUpdateInput(TypedDict):
     description: NotRequired[str]
     stateId: NotRequired[str]
     priority: NotRequired[int]
+    labelIds: NotRequired[list[str]]
+    parentId: NotRequired[str]
 
 
 class LinearAPIError(Exception):
@@ -290,6 +302,8 @@ class LinearClient:
         description: str = "",
         state_id: str | None = None,
         priority: int | None = None,
+        label_ids: list[str] | None = None,
+        parent_id: str | None = None,
     ) -> LinearIssue:
         """Create a new Linear issue.
 
@@ -298,6 +312,8 @@ class LinearClient:
             description: Issue description
             state_id: Workflow state ID (optional)
             priority: Issue priority 0-4 (optional)
+            label_ids: List of label IDs to apply (optional)
+            parent_id: Parent issue ID for sub-issues (optional)
 
         Returns:
             Created issue data
@@ -323,6 +339,12 @@ class LinearClient:
 
         if priority is not None:
             input_data["priority"] = priority
+
+        if label_ids:
+            input_data["labelIds"] = label_ids
+
+        if parent_id:
+            input_data["parentId"] = parent_id
 
         mutation = """
         mutation IssueCreate($input: IssueCreateInput!) {
@@ -360,6 +382,8 @@ class LinearClient:
         description: str | None = None,
         state_id: str | None = None,
         priority: int | None = None,
+        label_ids: list[str] | None = None,
+        parent_id: str | None = None,
     ) -> LinearIssue:
         """Update an existing Linear issue.
 
@@ -369,6 +393,8 @@ class LinearClient:
             description: New description (optional)
             state_id: New state ID (optional)
             priority: New priority 0-4 (optional)
+            label_ids: List of label IDs to apply (optional)
+            parent_id: Parent issue ID for sub-issues (optional)
 
         Returns:
             Updated issue data
@@ -389,6 +415,12 @@ class LinearClient:
 
         if priority is not None:
             input_data["priority"] = priority
+
+        if label_ids is not None:
+            input_data["labelIds"] = label_ids
+
+        if parent_id is not None:
+            input_data["parentId"] = parent_id
 
         if not input_data:
             self.logger.error("No fields provided for update")
@@ -624,3 +656,107 @@ class LinearClient:
         active_projects = [p for p in projects if p.get("state") != "completed"]
         self.logger.info(f"Fetched {len(active_projects)} active projects")
         return active_projects  # type: ignore[return-value]
+
+    def get_labels(self) -> list[LinearLabel]:
+        """Fetch all labels for the team.
+
+        Returns:
+            List of labels
+
+        Raises:
+            LinearAPIError: If request fails
+        """
+        team_id = self.get_team_id()
+        self.logger.debug(f"Fetching labels for team {team_id}...")
+
+        query = """
+        query TeamLabels($teamId: String!) {
+            team(id: $teamId) {
+                labels {
+                    nodes {
+                        id
+                        name
+                        color
+                    }
+                }
+            }
+        }
+        """
+
+        data = self._graphql(query, {"teamId": team_id})
+        team_data = data.get("team")
+        if not team_data:
+            self.logger.warning(f"Team {team_id} not found")
+            return []
+
+        labels = team_data.get("labels", {}).get("nodes", [])
+        self.logger.info(f"Fetched {len(labels)} labels")
+        return labels  # type: ignore[return-value]
+
+    def create_label(self, name: str, color: str = "#6B7280") -> LinearLabel:
+        """Create a new label for the team.
+
+        Args:
+            name: Label name
+            color: Label color in hex format (default: gray)
+
+        Returns:
+            Created label data
+
+        Raises:
+            LinearAPIError: If creation fails
+        """
+        team_id = self.get_team_id()
+        self.logger.debug(f"Creating label '{name}' for team {team_id}")
+
+        mutation = """
+        mutation LabelCreate($input: IssueLabelCreateInput!) {
+            issueLabelCreate(input: $input) {
+                issueLabel {
+                    id
+                    name
+                    color
+                }
+            }
+        }
+        """
+
+        input_data = {
+            "name": name,
+            "teamId": team_id,
+            "color": color,
+        }
+
+        data = self._graphql(mutation, {"input": input_data})
+        label_data = data.get("issueLabelCreate", {}).get("issueLabel")
+
+        if not label_data:
+            self.logger.error(f"Failed to create label '{name}'")
+            raise LinearAPIError(f"Failed to create label '{name}'")
+
+        self.logger.info(f"Created label '{name}' (ID: {label_data['id']})")
+        return label_data  # type: ignore[return-value]
+
+    def get_or_create_label(self, name: str, color: str = "#6B7280") -> str:
+        """Get a label by name, creating it if it doesn't exist.
+
+        Args:
+            name: Label name
+            color: Label color if creating (default: gray)
+
+        Returns:
+            Label ID
+
+        Raises:
+            LinearAPIError: If operation fails
+        """
+        # Check if label already exists
+        labels = self.get_labels()
+        for label in labels:
+            if label["name"].lower() == name.lower():
+                self.logger.debug(f"Found existing label '{name}' (ID: {label['id']})")
+                return label["id"]
+
+        # Create new label
+        label = self.create_label(name, color)
+        return label["id"]

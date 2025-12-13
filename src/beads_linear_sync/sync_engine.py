@@ -58,6 +58,15 @@ class SyncEngine:
     This implements Phase 1: one-way push sync from Beads to Linear.
     """
 
+    # Mapping of Beads issue_type to Linear label colors
+    ISSUE_TYPE_COLORS: dict[str, str] = {
+        "bug": "#EF4444",      # Red
+        "feature": "#10B981",  # Green
+        "task": "#3B82F6",     # Blue
+        "epic": "#8B5CF6",     # Purple
+        "chore": "#6B7280",    # Gray
+    }
+
     def __init__(
         self,
         beads_store: BeadsStore,
@@ -85,6 +94,44 @@ class SyncEngine:
         # Cache workflow states on first use
         self._workflow_states: dict[str, str] | None = None
 
+        # Cache labels (name -> id) on first use
+        self._label_cache: dict[str, str] | None = None
+
+    def _get_label_id(self, issue_type: str) -> str | None:
+        """Get or create label ID for an issue type.
+
+        Args:
+            issue_type: Beads issue type (bug, feature, task, epic, chore)
+
+        Returns:
+            Label ID or None if issue_type is not recognized
+        """
+        if not issue_type:
+            return None
+
+        issue_type_lower = issue_type.lower()
+        if issue_type_lower not in self.ISSUE_TYPE_COLORS:
+            self.logger.debug(f"Unknown issue type '{issue_type}', skipping label")
+            return None
+
+        # Initialize cache on first use
+        if self._label_cache is None:
+            self._label_cache = {}
+            labels = self.linear_client.get_labels()
+            for label in labels:
+                self._label_cache[label["name"].lower()] = label["id"]
+            self.logger.debug(f"Loaded {len(self._label_cache)} labels into cache")
+
+        # Check if label already cached
+        if issue_type_lower in self._label_cache:
+            return self._label_cache[issue_type_lower]
+
+        # Create the label
+        color = self.ISSUE_TYPE_COLORS[issue_type_lower]
+        label_id = self.linear_client.get_or_create_label(issue_type_lower, color)
+        self._label_cache[issue_type_lower] = label_id
+        return label_id
+
     @property
     def workflow_states(self) -> dict[str, str]:
         """Get cached workflow states from Linear."""
@@ -101,6 +148,9 @@ class SyncEngine:
         1. Check if it has an external_ref (already mapped to Linear)
         2. If mapped, check if content changed and update Linear if needed
         3. If not mapped, create new Linear issue and set external_ref
+
+        Epics are processed first so their Linear IDs are available
+        when processing child issues that depend on them.
 
         Returns:
             SyncResult with counts of created, updated, skipped, and failed issues
@@ -125,8 +175,19 @@ class SyncEngine:
         if self.force:
             self.logger.info("Force mode enabled - syncing all issues")
 
-        # Process each issue
-        for issue in beads_issues:
+        # Build lookup maps for epic parent resolution
+        beads_id_to_issue: dict[str, BeadsIssue] = {
+            issue.get("id", ""): issue for issue in beads_issues if issue.get("id")
+        }
+
+        # Separate epics and non-epics (process epics first for parent ID resolution)
+        epics = [i for i in beads_issues if i.get("issue_type", "").lower() == "epic"]
+        non_epics = [i for i in beads_issues if i.get("issue_type", "").lower() != "epic"]
+
+        self.logger.debug(f"Processing {len(epics)} epics first, then {len(non_epics)} other issues")
+
+        # Phase 1: Process epics first
+        for issue in epics:
             beads_id = issue.get("id")
             if not beads_id:
                 self.logger.warning("Skipping issue without ID")
@@ -135,7 +196,25 @@ class SyncEngine:
             try:
                 synced = self._sync_issue(issue, result)
                 if synced:
-                    # Update the hash for this issue
+                    current_hash = self.sync_state.compute_issue_hash(issue)
+                    self.sync_state.set_issue_hash(beads_id, current_hash)
+            except Exception as e:
+                self.logger.error(f"Failed to sync epic {beads_id}: {e}")
+                result.failed.append((beads_id, str(e)))
+
+        # Phase 2: Process non-epics with parent resolution
+        for issue in non_epics:
+            beads_id = issue.get("id")
+            if not beads_id:
+                self.logger.warning("Skipping issue without ID")
+                continue
+
+            try:
+                # Find epic parent from dependencies
+                parent_linear_id = self._find_epic_parent(issue, beads_id_to_issue)
+
+                synced = self._sync_issue(issue, result, parent_linear_id)
+                if synced:
                     current_hash = self.sync_state.compute_issue_hash(issue)
                     self.sync_state.set_issue_hash(beads_id, current_hash)
             except Exception as e:
@@ -151,6 +230,50 @@ class SyncEngine:
 
         self.logger.info(f"Push complete: {result.summary()}")
         return result
+
+    def _find_epic_parent(
+        self, issue: BeadsIssue, beads_id_to_issue: dict[str, BeadsIssue]
+    ) -> str | None:
+        """Find the Linear ID of an epic parent for this issue.
+
+        Looks through the issue's dependencies to find any epics that
+        this issue depends on (blocks relationship). Returns the first
+        epic found.
+
+        Args:
+            issue: Beads issue to find parent for
+            beads_id_to_issue: Lookup map of all issues
+
+        Returns:
+            Linear issue ID of the epic parent, or None if no epic parent
+        """
+        dependencies = issue.get("dependencies", [])
+        if not dependencies:
+            return None
+
+        for dep in dependencies:
+            # Check if this issue depends on another issue
+            depends_on_id = dep.get("depends_on_id")
+            if not depends_on_id:
+                continue
+
+            # Look up the dependency
+            parent_issue = beads_id_to_issue.get(depends_on_id)
+            if not parent_issue:
+                continue
+
+            # Check if it's an epic
+            if parent_issue.get("issue_type", "").lower() == "epic":
+                # Get the Linear ID for this epic
+                parent_external_ref = parent_issue.get("external_ref")
+                linear_id = self._extract_linear_id(parent_external_ref)
+                if linear_id:
+                    self.logger.debug(
+                        f"Found epic parent {depends_on_id} -> Linear {linear_id}"
+                    )
+                    return linear_id
+
+        return None
 
     def pull(self) -> SyncResult:
         """Pull changes from Linear to Beads (Phase 2).
@@ -305,12 +428,15 @@ class SyncEngine:
         except Exception as e:
             raise LinearSyncError(f"Failed to write Beads issue {beads_id}") from e
 
-    def _sync_issue(self, issue: BeadsIssue, result: SyncResult) -> bool:
+    def _sync_issue(
+        self, issue: BeadsIssue, result: SyncResult, parent_linear_id: str | None = None
+    ) -> bool:
         """Sync a single Beads issue to Linear.
 
         Args:
             issue: Beads issue to sync
             result: SyncResult to update
+            parent_linear_id: Linear ID of parent issue for sub-issues (optional)
 
         Returns:
             True if issue was synced (created or updated), False if skipped
@@ -329,7 +455,7 @@ class SyncEngine:
             return self._update_linear_issue(issue, linear_id, result)
         else:
             # New issue - create in Linear
-            return self._create_linear_issue(issue, result)
+            return self._create_linear_issue(issue, result, parent_linear_id)
 
     def _extract_linear_id(self, external_ref: str | None) -> str | None:
         """Extract Linear issue ID from external_ref.
@@ -348,12 +474,15 @@ class SyncEngine:
 
         return None
 
-    def _create_linear_issue(self, issue: BeadsIssue, result: SyncResult) -> bool:
+    def _create_linear_issue(
+        self, issue: BeadsIssue, result: SyncResult, parent_id: str | None = None
+    ) -> bool:
         """Create a new Linear issue for a Beads issue.
 
         Args:
             issue: Beads issue to create in Linear
             result: SyncResult to update
+            parent_id: Linear parent issue ID for sub-issues (optional)
 
         Returns:
             True if created successfully
@@ -363,9 +492,16 @@ class SyncEngine:
         description = issue.get("description", "")
         status = issue.get("status", "open")
         priority = issue.get("priority", 2)
+        issue_type = issue.get("issue_type", "")
 
         # Map Beads status to Linear state ID
         state_id = beads_status_to_linear_state_with_fallback(status, self.workflow_states)
+
+        # Get label ID for issue type
+        label_ids: list[str] = []
+        label_id = self._get_label_id(issue_type)
+        if label_id:
+            label_ids.append(label_id)
 
         self.logger.info(f"Creating Linear issue for Beads {beads_id}: {title}")
 
@@ -381,6 +517,8 @@ class SyncEngine:
                 description=self._format_description(description, beads_id),
                 state_id=state_id,
                 priority=self._map_priority(priority),
+                label_ids=label_ids if label_ids else None,
+                parent_id=parent_id,
             )
 
             linear_id = linear_issue["id"]
@@ -425,9 +563,16 @@ class SyncEngine:
         description = issue.get("description", "")
         status = issue.get("status", "open")
         priority = issue.get("priority", 2)
+        issue_type = issue.get("issue_type", "")
 
         # Map Beads status to Linear state ID
         state_id = beads_status_to_linear_state_with_fallback(status, self.workflow_states)
+
+        # Get label ID for issue type
+        label_ids: list[str] = []
+        label_id = self._get_label_id(issue_type)
+        if label_id:
+            label_ids.append(label_id)
 
         self.logger.info(f"Updating Linear issue {linear_id} from Beads {beads_id}")
 
@@ -443,6 +588,7 @@ class SyncEngine:
                 description=self._format_description(description, beads_id),
                 state_id=state_id,
                 priority=self._map_priority(priority),
+                label_ids=label_ids if label_ids else None,
             )
 
             self.logger.info(f"Updated Linear issue {linear_id}")
