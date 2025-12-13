@@ -201,43 +201,40 @@ class TestPushMode:
         assert call_kwargs["issue_id"] == "linear-abc"
         assert call_kwargs["title"] == "Updated Title"
 
-    def test_push_skips_unchanged_issues(
+    def test_push_always_updates_issues(
         self,
         sync_engine: SyncEngine,
         beads_store: BeadsStore,
         mock_linear_client: MagicMock,
         sync_state: SyncState,
     ) -> None:
-        """Test that push skips issues that haven't changed."""
+        """Test that push always updates issues (no skipping)."""
         # Setup: Set last sync to NOW (recent sync)
         sync_state.set_last_sync(datetime.now(UTC))
         sync_state.save()
 
-        # Create a Beads issue with external_ref and OLD updated_at (before last sync)
+        # Create a Beads issue with external_ref
         old_time = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
         beads_issue: BeadsIssue = {
             "id": "beads-123",
-            "title": "Unchanged Issue",
-            "description": "Same description",
+            "title": "Issue Title",
+            "description": "Description",
             "status": "open",
             "priority": 2,
             "external_ref": "linear:linear-abc",
-            "updated_at": old_time,  # Updated BEFORE last sync
+            "updated_at": old_time,
         }
         write_beads_issues(beads_store, [beads_issue])
 
         # Execute
         result = sync_engine.push()
 
-        # Verify - issue is skipped because updated_at < last_sync
-        assert len(result.skipped) == 1
-        assert result.skipped[0] == "beads-123"
-        assert len(result.created) == 0
-        assert len(result.updated) == 0
+        # Verify - issue is always updated, never skipped
+        assert len(result.updated) == 1
+        assert result.updated[0] == "beads-123"
 
-        # Verify Linear API was NOT called
-        mock_linear_client.create_issue.assert_not_called()
-        mock_linear_client.update_issue.assert_not_called()
+        # Verify Linear API was called
+        mock_linear_client.update_issue.assert_called_once()
 
     def test_push_handles_api_error(
         self, sync_engine: SyncEngine, beads_store: BeadsStore, mock_linear_client: MagicMock
@@ -451,19 +448,19 @@ class TestPullPushMode:
 class TestNoChangeOptimization:
     """Test no-change optimization (skip sync when nothing changed)."""
 
-    def test_skip_push_when_no_changes(
+    def test_push_always_updates_all_issues(
         self,
         sync_engine: SyncEngine,
         beads_store: BeadsStore,
         mock_linear_client: MagicMock,
         sync_state: SyncState,
     ) -> None:
-        """Test that push is skipped entirely when no issues have changed."""
+        """Test that push always updates all issues (no skipping)."""
         # Setup: Set last sync to NOW (recent sync)
         sync_state.set_last_sync(datetime.now(UTC))
         sync_state.save()
 
-        # Create Beads issues with OLD updated_at (before last sync)
+        # Create Beads issues with external_refs
         old_time = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
         beads_issues: list[BeadsIssue] = [
             {
@@ -489,14 +486,12 @@ class TestNoChangeOptimization:
         # Execute
         result = sync_engine.push()
 
-        # Verify all skipped (both updated before last_sync)
-        assert len(result.skipped) == 2
-        assert len(result.created) == 0
-        assert len(result.updated) == 0
+        # Verify all updated (never skip)
+        assert len(result.updated) == 2
+        assert len(result.skipped) == 0
 
-        # Verify Linear API was NOT called
-        mock_linear_client.create_issue.assert_not_called()
-        mock_linear_client.update_issue.assert_not_called()
+        # Verify Linear API was called for both
+        assert mock_linear_client.update_issue.call_count == 2
 
     def test_push_after_issue_change(
         self,
@@ -1190,8 +1185,8 @@ class TestHierarchySyncIntegration:
 
         result = sync_engine.push()
 
-        # Epic should be skipped (unchanged)
-        assert "epic-1" in result.skipped
+        # Epic should be updated (always sync, no skipping)
+        assert "epic-1" in result.updated
 
         # Feature should be created
         assert "feature-new" in result.created

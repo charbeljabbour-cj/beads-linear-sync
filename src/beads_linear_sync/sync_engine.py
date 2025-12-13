@@ -383,13 +383,8 @@ class SyncEngine:
         milestone_id = self._extract_milestone_id(external_ref)
 
         if milestone_id:
-            # Epic already mapped to milestone - check if needs update
-            if not self._needs_sync(issue, last_sync):
-                self.logger.debug(f"Epic {beads_id} not modified since last sync, skipping")
-                result.skipped.append(beads_id)
-                # Still cache the milestone ID for child resolution
-                self._milestone_cache[beads_id] = milestone_id
-                return
+            # Epic already mapped to milestone - always update
+            self._milestone_cache[beads_id] = milestone_id
             self._update_milestone(issue, milestone_id, result)
         else:
             # New epic - create milestone
@@ -621,11 +616,7 @@ class SyncEngine:
         linear_id = self._extract_linear_id(external_ref)
 
         if linear_id:
-            # Issue already mapped - check if needs update
-            if not self._needs_sync(issue, last_sync):
-                self.logger.debug(f"Issue {beads_id} not modified since last sync, skipping")
-                result.skipped.append(beads_id)
-                return
+            # Issue already mapped - always update to ensure hierarchy is correct
             self._update_linear_issue(issue, linear_id, result, parent_linear_id, milestone_id)
         else:
             # New issue - create in Linear

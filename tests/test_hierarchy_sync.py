@@ -274,14 +274,14 @@ class TestEpicToMilestoneSync:
         assert call_kwargs["milestone_id"] == "milestone-abc"
         assert call_kwargs["name"] == "Updated Epic Title"
 
-    def test_push_skips_unchanged_epic(
+    def test_push_always_updates_epic(
         self,
         sync_engine: SyncEngine,
         beads_store: BeadsStore,
         mock_linear_client: MagicMock,
         sync_state: SyncState,
     ) -> None:
-        """Test that push skips epic that hasn't changed since last sync."""
+        """Test that push always updates epics (no skipping)."""
         # Set last sync to NOW
         sync_state.set_last_sync(datetime.now(UTC))
         sync_state.save()
@@ -289,7 +289,7 @@ class TestEpicToMilestoneSync:
         old_time = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
         beads_issue: BeadsIssue = {
             "id": "beads-epic-1",
-            "title": "Unchanged Epic",
+            "title": "Epic Title",
             "status": "open",
             "priority": 1,
             "issue_type": "epic",
@@ -300,10 +300,10 @@ class TestEpicToMilestoneSync:
 
         result = sync_engine.push()
 
-        assert len(result.skipped) == 1
-        assert result.skipped[0] == "beads-epic-1"
-        mock_linear_client.create_milestone.assert_not_called()
-        mock_linear_client.update_milestone.assert_not_called()
+        # Should always update, never skip
+        assert len(result.updated) == 1
+        assert result.updated[0] == "beads-epic-1"
+        mock_linear_client.update_milestone.assert_called_once()
 
     def test_epic_updates_beads_with_milestone_ref(
         self, sync_engine: SyncEngine, beads_store: BeadsStore, mock_linear_client: MagicMock
