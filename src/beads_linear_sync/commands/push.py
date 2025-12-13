@@ -54,13 +54,13 @@ issue ID is written back to Beads via the external_ref field."""
         self.setup_logging(ctx.verbose)
 
         try:
-            self.print_header("Beads → Linear Push", ctx)
+            self.print_header("Beads -> Linear Push", ctx)
 
             # Create sync engine
             sync_engine = self.create_sync_engine(ctx)
 
             # Execute push
-            self.logger.info("\nStarting push sync (Beads → Linear)...")
+            self.logger.info("\nStarting push sync (Beads -> Linear)...")
             result = sync_engine.push()
             self.logger.info(f"\nSync complete: {result.summary()}")
 

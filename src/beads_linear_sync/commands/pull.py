@@ -51,13 +51,13 @@ conflict resolution (last writer wins)."""
         self.setup_logging(ctx.verbose)
 
         try:
-            self.print_header("Linear → Beads Pull", ctx)
+            self.print_header("Linear -> Beads Pull", ctx)
 
             # Create sync engine
             sync_engine = self.create_sync_engine(ctx)
 
             # Execute pull
-            self.logger.info("\nStarting pull sync (Linear → Beads)...")
+            self.logger.info("\nStarting pull sync (Linear -> Beads)...")
             result = sync_engine.pull()
             self.logger.info(f"\nSync complete: {result.summary()}")
 
