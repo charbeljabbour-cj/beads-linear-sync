@@ -793,12 +793,12 @@ class TestFindParentMilestoneId:
 
 
 # ============================================================================
-# Tests for _find_feature_parent
+# Tests for _find_parent_issue
 # ============================================================================
 
 
-class TestFindFeatureParent:
-    """Test finding feature parent Linear ID for tasks."""
+class TestFindParentIssue:
+    """Test finding parent Linear ID for sub-issues."""
 
     def test_finds_feature_parent_for_task(
         self, sync_engine: SyncEngine
@@ -821,61 +821,117 @@ class TestFindFeatureParent:
         beads_id_to_issue = {i["id"]: i for i in beads_issues}
         task = beads_id_to_issue["task-1"]
 
-        parent_id = sync_engine._find_feature_parent(task, beads_id_to_issue)
+        parent_id = sync_engine._find_parent_issue(task, beads_id_to_issue)
         assert parent_id == "linear-feature-abc"
 
-    def test_returns_none_for_feature(
+    def test_finds_task_parent_for_task(
         self, sync_engine: SyncEngine
     ) -> None:
-        """Test that features don't have feature parents (only tasks do)."""
-        beads_issue: BeadsIssue = {
-            "id": "feature-1",
-            "title": "Feature",
-            "issue_type": "feature",
-            "dependencies": [{"depends_on_id": "feature-2"}],
-        }
+        """Test finding task parent for another task (task-to-task hierarchy)."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "task-parent",
+                "title": "Parent Task",
+                "issue_type": "task",
+                "external_ref": "linear:linear-task-parent",
+            },
+            {
+                "id": "task-child",
+                "title": "Child Task",
+                "issue_type": "task",
+                "dependencies": [{"depends_on_id": "task-parent"}],
+            },
+        ]
+        beads_id_to_issue = {i["id"]: i for i in beads_issues}
+        child = beads_id_to_issue["task-child"]
 
-        parent_id = sync_engine._find_feature_parent(
-            beads_issue,
-            {"feature-2": {"id": "feature-2", "issue_type": "feature", "external_ref": "linear:abc"}},
-        )
-        assert parent_id is None
+        parent_id = sync_engine._find_parent_issue(child, beads_id_to_issue)
+        assert parent_id == "linear-task-parent"
+
+    def test_finds_feature_parent_for_feature(
+        self, sync_engine: SyncEngine
+    ) -> None:
+        """Test that features can have feature parents (feature-to-feature hierarchy)."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "feature-parent",
+                "title": "Parent Feature",
+                "issue_type": "feature",
+                "external_ref": "linear:linear-feature-parent",
+            },
+            {
+                "id": "feature-child",
+                "title": "Child Feature",
+                "issue_type": "feature",
+                "dependencies": [{"depends_on_id": "feature-parent"}],
+            },
+        ]
+        beads_id_to_issue = {i["id"]: i for i in beads_issues}
+        child = beads_id_to_issue["feature-child"]
+
+        parent_id = sync_engine._find_parent_issue(child, beads_id_to_issue)
+        assert parent_id == "linear-feature-parent"
 
     def test_returns_none_for_epic(
         self, sync_engine: SyncEngine
     ) -> None:
-        """Test that epics don't have feature parents."""
+        """Test that epics don't have parents (they become milestones)."""
         beads_issue: BeadsIssue = {
             "id": "epic-1",
             "title": "Epic",
             "issue_type": "epic",
         }
 
-        parent_id = sync_engine._find_feature_parent(beads_issue, {})
+        parent_id = sync_engine._find_parent_issue(beads_issue, {})
         assert parent_id is None
 
-    def test_returns_none_when_feature_has_no_external_ref(
+    def test_returns_none_when_parent_has_no_external_ref(
         self, sync_engine: SyncEngine
     ) -> None:
-        """Test returns None when feature parent has no Linear mapping yet."""
+        """Test returns None when parent has no Linear mapping yet."""
         beads_issues: list[BeadsIssue] = [
             {
-                "id": "feature-1",
-                "title": "Feature",
-                "issue_type": "feature",
+                "id": "task-parent",
+                "title": "Parent Task",
+                "issue_type": "task",
                 # No external_ref
+            },
+            {
+                "id": "task-child",
+                "title": "Child Task",
+                "issue_type": "task",
+                "dependencies": [{"depends_on_id": "task-parent"}],
+            },
+        ]
+        beads_id_to_issue = {i["id"]: i for i in beads_issues}
+        child = beads_id_to_issue["task-child"]
+
+        parent_id = sync_engine._find_parent_issue(child, beads_id_to_issue)
+        assert parent_id is None
+
+    def test_skips_epic_as_parent(
+        self, sync_engine: SyncEngine
+    ) -> None:
+        """Test that epic dependencies don't create parent relationships."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-1",
+                "title": "Epic",
+                "issue_type": "epic",
+                "external_ref": "linear:milestone:milestone-123",
             },
             {
                 "id": "task-1",
                 "title": "Task",
                 "issue_type": "task",
-                "dependencies": [{"depends_on_id": "feature-1"}],
+                "dependencies": [{"depends_on_id": "epic-1"}],
             },
         ]
         beads_id_to_issue = {i["id"]: i for i in beads_issues}
         task = beads_id_to_issue["task-1"]
 
-        parent_id = sync_engine._find_feature_parent(task, beads_id_to_issue)
+        # Epic should not be returned as parent (epics are milestones)
+        parent_id = sync_engine._find_parent_issue(task, beads_id_to_issue)
         assert parent_id is None
 
 

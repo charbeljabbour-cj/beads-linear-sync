@@ -202,7 +202,7 @@ class SyncEngine:
                 self.logger.error(f"Failed to sync epic {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
 
-        # Phase 2: Process features (linked to milestones, no parent issue)
+        # Phase 2: Process features (linked to milestones, may have parent issue)
         for issue in features:
             beads_id = issue.get("id")
             if not beads_id:
@@ -212,13 +212,14 @@ class SyncEngine:
             try:
                 # Find milestone from epic dependency
                 milestone_id = self._find_parent_milestone_id(issue, beads_id_to_issue)
-                # Features don't have parent issues, only milestone association
-                self._sync_issue(issue, result, last_sync, None, milestone_id)
+                # Features can be sub-issues of other features
+                parent_linear_id = self._find_parent_issue(issue, beads_id_to_issue)
+                self._sync_issue(issue, result, last_sync, parent_linear_id, milestone_id)
             except Exception as e:
                 self.logger.error(f"Failed to sync feature {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
 
-        # Phase 3: Process tasks/bugs/chores (as sub-issues under features)
+        # Phase 3: Process tasks/bugs/chores (as sub-issues)
         for issue in tasks:
             beads_id = issue.get("id")
             if not beads_id:
@@ -228,8 +229,8 @@ class SyncEngine:
             try:
                 # Find milestone from epic dependency (may be indirect through feature)
                 milestone_id = self._find_parent_milestone_id(issue, beads_id_to_issue)
-                # Find parent Linear issue ID for sub-issues (features as parents)
-                parent_linear_id = self._find_feature_parent(issue, beads_id_to_issue)
+                # Find parent Linear issue ID (can be feature, task, bug, or chore)
+                parent_linear_id = self._find_parent_issue(issue, beads_id_to_issue)
                 self._sync_issue(issue, result, last_sync, parent_linear_id, milestone_id)
             except Exception as e:
                 self.logger.error(f"Failed to sync task {beads_id}: {e}")
@@ -286,16 +287,17 @@ class SyncEngine:
 
         return None
 
-    def _find_feature_parent(
+    def _find_parent_issue(
         self, issue: BeadsIssue, beads_id_to_issue: dict[str, BeadsIssue]
     ) -> str | None:
-        """Find the Linear issue ID of a feature parent for sub-issues (tasks).
+        """Find the Linear issue ID of a parent issue for sub-issues.
 
-        Tasks depend on features, which become parent issues in Linear.
+        Any issue can be a parent except epics (which become milestones).
+        Supports: feature→task, task→task, feature→feature relationships.
         """
         issue_type = issue.get("issue_type", "").lower()
-        # Only tasks should have feature parents
-        if issue_type not in ("task", "bug", "chore"):
+        # Epics and features don't have parent issues (epics are milestones)
+        if issue_type == "epic":
             return None
 
         dependencies = issue.get("dependencies", [])
@@ -312,12 +314,13 @@ class SyncEngine:
                 continue
 
             parent_type = parent_issue.get("issue_type", "").lower()
-            if parent_type == "feature":
+            # Any non-epic issue type can be a parent
+            if parent_type in ("feature", "task", "bug", "chore"):
                 parent_external_ref = parent_issue.get("external_ref")
                 linear_id = self._extract_linear_id(parent_external_ref)
                 if linear_id:
                     self.logger.debug(
-                        f"Found feature parent {depends_on_id} -> Linear {linear_id}"
+                        f"Found parent {depends_on_id} ({parent_type}) -> Linear {linear_id}"
                     )
                     return linear_id
 
