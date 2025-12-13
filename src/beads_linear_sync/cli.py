@@ -17,6 +17,7 @@ from beads_linear_sync import __version__
 from beads_linear_sync.commands import (
     ConfigCommand,
     InitCommand,
+    OnboardCommand,
     PullCommand,
     PushCommand,
     StatusCommand,
@@ -88,6 +89,7 @@ Legacy mode (deprecated):
         StatusCommand(),
         InitCommand(),
         ConfigCommand(),
+        OnboardCommand(),
     ]
 
     for cmd in commands:
