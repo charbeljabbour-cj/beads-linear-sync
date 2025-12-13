@@ -1,5 +1,7 @@
 """Linear GraphQL API client for Beads sync."""
 
+from __future__ import annotations
+
 import os
 from datetime import datetime
 from typing import Any, NotRequired, TypedDict
@@ -19,7 +21,7 @@ class LinearIssue(TypedDict):
     title: str
     description: str | None
     updatedAt: str
-    state: "LinearState"
+    state: LinearState
 
 
 class LinearState(TypedDict):
@@ -65,29 +67,47 @@ class LinearClient:
         api_key: str | None = None,
         team_id: str | None = None,
         project_id: str | None = None,
+        use_config: bool = True,
     ) -> None:
         """Initialize Linear client.
 
         Args:
-            api_key: Linear API key (defaults to LINEAR_API_KEY env var)
-            team_id: Linear team ID (defaults to LINEAR_TEAM_ID env var)
-            project_id: Linear project ID (defaults to LINEAR_PROJECT_ID env var)
+            api_key: Linear API key (defaults to config/env var)
+            team_id: Linear team ID (defaults to config/env var)
+            project_id: Linear project ID (defaults to config/env var)
+            use_config: Whether to use the config system for defaults (default True)
 
         Raises:
-            ConfigurationError: If api_key is not provided and LINEAR_API_KEY is not set
+            ConfigurationError: If api_key is not provided and not in config/env
         """
         self.logger = get_logger(f"{__name__}.LinearClient")
 
-        self.api_key = api_key or os.environ.get("LINEAR_API_KEY")
+        # Get values from config system or fall back to env vars
+        if use_config:
+            from .config import get_config
+
+            config = get_config()
+            self.api_key = api_key or config.get_linear_api_key() or os.environ.get("LINEAR_API_KEY")
+            self.team_id = team_id or config.get_linear_team_id() or os.environ.get("LINEAR_TEAM_ID")
+            self.team_key = config.get_linear_team_key() or os.environ.get("LINEAR_TEAM_KEY")
+            self.project_id = (
+                project_id or config.get_linear_project_id() or os.environ.get("LINEAR_PROJECT_ID")
+            )
+        else:
+            # Direct env var access (for testing or explicit control)
+            self.api_key = api_key or os.environ.get("LINEAR_API_KEY")
+            self.team_id = team_id or os.environ.get("LINEAR_TEAM_ID")
+            self.team_key = os.environ.get("LINEAR_TEAM_KEY")
+            self.project_id = project_id or os.environ.get("LINEAR_PROJECT_ID")
+
         if not self.api_key:
             self.logger.error("Linear API key not provided")
             raise ConfigurationError(
-                "Linear API key required (via api_key arg or LINEAR_API_KEY env var)"
+                "Linear API key required. Set via:\n"
+                "  - LINEAR_API_KEY environment variable\n"
+                "  - beads-linear-sync config set linear_api_key YOUR_KEY\n"
+                "  - api_key constructor argument"
             )
-
-        self.team_id = team_id or os.environ.get("LINEAR_TEAM_ID")
-        self.team_key = os.environ.get("LINEAR_TEAM_KEY")
-        self.project_id = project_id or os.environ.get("LINEAR_PROJECT_ID")
 
         self.logger.debug(
             f"Initialized LinearClient (team_id={self.team_id}, "
@@ -96,7 +116,7 @@ class LinearClient:
 
         self.client = httpx.Client(timeout=30.0)
 
-    def __enter__(self) -> "LinearClient":
+    def __enter__(self) -> LinearClient:
         """Context manager entry."""
         return self
 
