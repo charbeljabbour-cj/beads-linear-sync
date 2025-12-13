@@ -1018,3 +1018,395 @@ class TestEdgeCases:
 
         summary = result.summary()
         assert "Pulled: 2" in summary
+
+
+# ============================================================================
+# Hierarchy Sync Integration Tests
+# ============================================================================
+
+
+class TestHierarchySyncIntegration:
+    """Integration tests for the full hierarchy sync workflow.
+
+    Tests the complete epic → feature → task hierarchy sync with
+    milestones, parent issues, and sub-issues.
+    """
+
+    def test_full_hierarchy_sync_epic_feature_task(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test complete hierarchy sync: epic → feature → task."""
+        # Create full hierarchy in Beads
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-auth",
+                "title": "Authentication System",
+                "description": "Implement auth",
+                "status": "open",
+                "priority": 1,
+                "issue_type": "epic",
+            },
+            {
+                "id": "feature-login",
+                "title": "Login Feature",
+                "description": "User login flow",
+                "status": "open",
+                "priority": 2,
+                "issue_type": "feature",
+                "dependencies": [{"depends_on_id": "epic-auth"}],
+            },
+            {
+                "id": "task-form",
+                "title": "Login Form UI",
+                "status": "open",
+                "priority": 2,
+                "issue_type": "task",
+                "dependencies": [{"depends_on_id": "feature-login"}],
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        # Track API calls
+        create_calls: list[tuple[str, dict[str, Any]]] = []
+
+        def track_milestone(**kwargs: Any) -> dict[str, Any]:
+            create_calls.append(("milestone", kwargs))
+            return {
+                "id": "milestone-auth-123",
+                "name": kwargs["name"],
+                "description": kwargs.get("description"),
+                "targetDate": None,
+                "sortOrder": 0.0,
+            }
+
+        def track_issue(**kwargs: Any) -> LinearIssue:
+            create_calls.append(("issue", kwargs))
+            return make_linear_response(
+                linear_id=f"linear-{len(create_calls)}",
+                identifier=f"TEAM-{len(create_calls)}",
+                title=kwargs["title"],
+            )
+
+        mock_linear_client.create_milestone.side_effect = track_milestone
+        mock_linear_client.create_issue.side_effect = track_issue
+
+        # Execute sync
+        result = sync_engine.push()
+
+        # Verify all items created
+        assert len(result.created) == 3
+        assert len(result.failed) == 0
+
+        # Verify ordering: milestone first, then feature, then task
+        assert create_calls[0][0] == "milestone"
+        assert create_calls[0][1]["name"] == "Authentication System"
+
+        assert create_calls[1][0] == "issue"
+        assert create_calls[1][1]["title"] == "Login Feature"
+        assert create_calls[1][1]["milestone_id"] == "milestone-auth-123"
+
+        assert create_calls[2][0] == "issue"
+        assert create_calls[2][1]["title"] == "Login Form UI"
+        # Task has feature as parent
+        assert create_calls[2][1]["parent_id"] == "linear-2"
+
+    def test_hierarchy_sync_updates_beads_external_refs(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test that sync updates Beads issues with correct external_refs."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-1",
+                "title": "Test Epic",
+                "status": "open",
+                "issue_type": "epic",
+            },
+            {
+                "id": "feature-1",
+                "title": "Test Feature",
+                "status": "open",
+                "issue_type": "feature",
+                "dependencies": [{"depends_on_id": "epic-1"}],
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        mock_linear_client.create_milestone.return_value = {
+            "id": "milestone-xyz",
+            "name": "Test Epic",
+            "description": None,
+            "targetDate": None,
+            "sortOrder": 0.0,
+        }
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-feature-abc",
+            identifier="TEAM-1",
+            title="Test Feature",
+        )
+
+        sync_engine.push()
+
+        # Verify epic has milestone ref
+        epic = beads_store.get_issue_by_id("epic-1")
+        assert epic is not None
+        assert epic.get("external_ref") == "linear:milestone:milestone-xyz"
+
+        # Verify feature has issue ref
+        feature = beads_store.get_issue_by_id("feature-1")
+        assert feature is not None
+        assert feature.get("external_ref") == "linear:linear-feature-abc"
+
+    def test_hierarchy_sync_incremental_updates(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+        sync_state: SyncState,
+    ) -> None:
+        """Test incremental sync after initial hierarchy creation."""
+        # Initial sync with epic already mapped
+        sync_state.set_last_sync(datetime.now(UTC) - timedelta(hours=1))
+        sync_state.save()
+
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-1",
+                "title": "Existing Epic",
+                "status": "open",
+                "issue_type": "epic",
+                "external_ref": "linear:milestone:milestone-existing",
+                "updated_at": (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
+            },
+            {
+                "id": "feature-new",
+                "title": "New Feature",
+                "status": "open",
+                "issue_type": "feature",
+                "dependencies": [{"depends_on_id": "epic-1"}],
+                # No external_ref - new feature
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-new-feature",
+            identifier="TEAM-1",
+            title="New Feature",
+        )
+
+        result = sync_engine.push()
+
+        # Epic should be skipped (unchanged)
+        assert "epic-1" in result.skipped
+
+        # Feature should be created
+        assert "feature-new" in result.created
+
+        # Verify feature linked to existing milestone
+        mock_linear_client.create_issue.assert_called_once()
+        call_kwargs = mock_linear_client.create_issue.call_args.kwargs
+        assert call_kwargs["milestone_id"] == "milestone-existing"
+
+    def test_hierarchy_sync_multiple_features_under_epic(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test multiple features under single epic with multiple tasks."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-main",
+                "title": "Main Epic",
+                "status": "open",
+                "issue_type": "epic",
+            },
+            {
+                "id": "feature-a",
+                "title": "Feature A",
+                "status": "open",
+                "issue_type": "feature",
+                "dependencies": [{"depends_on_id": "epic-main"}],
+            },
+            {
+                "id": "feature-b",
+                "title": "Feature B",
+                "status": "open",
+                "issue_type": "feature",
+                "dependencies": [{"depends_on_id": "epic-main"}],
+            },
+            {
+                "id": "task-a1",
+                "title": "Task A1",
+                "status": "open",
+                "issue_type": "task",
+                "dependencies": [{"depends_on_id": "feature-a"}],
+            },
+            {
+                "id": "task-b1",
+                "title": "Task B1",
+                "status": "open",
+                "issue_type": "task",
+                "dependencies": [{"depends_on_id": "feature-b"}],
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        issue_id_counter = {"count": 0}
+
+        def create_milestone(**kwargs: Any) -> dict[str, Any]:
+            return {
+                "id": "milestone-main",
+                "name": kwargs["name"],
+                "description": None,
+                "targetDate": None,
+                "sortOrder": 0.0,
+            }
+
+        def create_issue(**kwargs: Any) -> LinearIssue:
+            issue_id_counter["count"] += 1
+            return make_linear_response(
+                linear_id=f"linear-issue-{issue_id_counter['count']}",
+                identifier=f"TEAM-{issue_id_counter['count']}",
+                title=kwargs["title"],
+            )
+
+        mock_linear_client.create_milestone.side_effect = create_milestone
+        mock_linear_client.create_issue.side_effect = create_issue
+
+        result = sync_engine.push()
+
+        # All items should be created
+        assert len(result.created) == 5
+
+        # Verify features linked to milestone
+        feature_calls = [
+            c for c in mock_linear_client.create_issue.call_args_list
+            if "Feature" in c.kwargs["title"]
+        ]
+        assert len(feature_calls) == 2
+        for call in feature_calls:
+            assert call.kwargs["milestone_id"] == "milestone-main"
+
+    def test_hierarchy_sync_with_orphan_tasks(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test tasks without feature parents are created as standalone issues."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "task-orphan",
+                "title": "Standalone Task",
+                "status": "open",
+                "issue_type": "task",
+                # No dependencies
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-orphan",
+            identifier="TEAM-1",
+            title="Standalone Task",
+        )
+
+        result = sync_engine.push()
+
+        assert "task-orphan" in result.created
+
+        # Verify no parent_id set
+        call_kwargs = mock_linear_client.create_issue.call_args.kwargs
+        assert call_kwargs.get("parent_id") is None
+        assert call_kwargs.get("milestone_id") is None
+
+    def test_hierarchy_sync_dry_run_preserves_state(
+        self,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+        sync_state: SyncState,
+    ) -> None:
+        """Test that dry-run doesn't modify Beads or call Linear API."""
+        dry_run_engine = SyncEngine(
+            beads_store=beads_store,
+            linear_client=mock_linear_client,
+            sync_state=sync_state,
+            dry_run=True,
+        )
+
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-1",
+                "title": "Test Epic",
+                "status": "open",
+                "issue_type": "epic",
+            },
+            {
+                "id": "feature-1",
+                "title": "Test Feature",
+                "status": "open",
+                "issue_type": "feature",
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        result = dry_run_engine.push()
+
+        assert len(result.created) == 2
+        mock_linear_client.create_milestone.assert_not_called()
+        mock_linear_client.create_issue.assert_not_called()
+
+        # Verify Beads issues unchanged
+        epic = beads_store.get_issue_by_id("epic-1")
+        assert epic is not None
+        assert epic.get("external_ref") is None
+
+        feature = beads_store.get_issue_by_id("feature-1")
+        assert feature is not None
+        assert feature.get("external_ref") is None
+
+    def test_hierarchy_sync_error_handling(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test that errors in one issue don't stop sync of others."""
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "epic-fail",
+                "title": "Failing Epic",
+                "status": "open",
+                "issue_type": "epic",
+            },
+            {
+                "id": "feature-1",
+                "title": "Feature 1",
+                "status": "open",
+                "issue_type": "feature",
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        # Epic creation fails, feature succeeds
+        mock_linear_client.create_milestone.side_effect = Exception("Milestone creation failed")
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-feature",
+            identifier="TEAM-1",
+            title="Feature 1",
+        )
+
+        result = sync_engine.push()
+
+        # Epic failed, feature succeeded
+        assert len(result.failed) == 1
+        assert result.failed[0][0] == "epic-fail"
+        assert len(result.created) == 1
+        assert result.created[0] == "feature-1"
