@@ -13,8 +13,14 @@ import argparse
 import sys
 from pathlib import Path
 
-from beads_linear_sync import __version__
-from beads_linear_sync.commands import (
+from dotenv import load_dotenv
+
+# Auto-load .env file from current directory or project root
+load_dotenv()  # Loads .env from current directory
+load_dotenv(Path.cwd() / ".beads" / ".env")  # Also check .beads/.env
+
+from beads_linear_sync import __version__  # noqa: E402
+from beads_linear_sync.commands import (  # noqa: E402
     ConfigCommand,
     InitCommand,
     PullCommand,
