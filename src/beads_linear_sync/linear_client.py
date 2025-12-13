@@ -541,6 +541,46 @@ class LinearClient:
         self.logger.info(f"Fetched {len(all_issues)} issues updated since {updated_after_str}")
         return all_issues  # type: ignore[return-value]
 
+    def get_issues_by_ids(self, issue_ids: list[str]) -> dict[str, bool]:
+        """Check which issue IDs exist in Linear.
+
+        Args:
+            issue_ids: List of Linear issue IDs to check
+
+        Returns:
+            Dict mapping issue_id -> True if exists, False if deleted/not found
+        """
+        if not issue_ids:
+            return {}
+
+        self.logger.debug(f"Checking existence of {len(issue_ids)} Linear issues")
+
+        # Query issues by ID filter
+        query = """
+        query IssuesByIds($ids: [ID!]!) {
+            issues(filter: { id: { in: $ids } }) {
+                nodes {
+                    id
+                }
+            }
+        }
+        """
+
+        try:
+            data = self._graphql(query, {"ids": issue_ids})
+            existing_ids = {node["id"] for node in data.get("issues", {}).get("nodes", [])}
+
+            result = {issue_id: issue_id in existing_ids for issue_id in issue_ids}
+            missing_count = sum(1 for exists in result.values() if not exists)
+            if missing_count > 0:
+                self.logger.info(f"Found {missing_count} deleted/missing Linear issues")
+            return result
+
+        except LinearAPIError as e:
+            self.logger.warning(f"Failed to check issue existence: {e}")
+            # On error, assume all exist to avoid data loss
+            return dict.fromkeys(issue_ids, True)
+
     def verify_api_key(self) -> LinearViewer:
         """Verify the API key by fetching the authenticated user.
 

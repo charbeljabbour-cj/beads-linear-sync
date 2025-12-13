@@ -161,7 +161,12 @@ class TestPushMode:
         sync_state: SyncState,
     ) -> None:
         """Test that push updates an existing Linear issue when Beads content changed."""
-        # Setup: Create a Beads issue with external_ref (already mapped)
+        # Setup: Set last sync to the past
+        sync_state.set_last_sync(datetime.now(UTC) - timedelta(hours=2))
+        sync_state.save()
+
+        # Create a Beads issue with external_ref (already mapped) and recent update
+        recent_time = datetime.now(UTC).isoformat()
         beads_issue: BeadsIssue = {
             "id": "beads-123",
             "title": "Updated Title",
@@ -169,11 +174,9 @@ class TestPushMode:
             "status": "in_progress",
             "priority": 1,
             "external_ref": "linear:linear-abc",
+            "updated_at": recent_time,  # Updated after last sync
         }
         write_beads_issues(beads_store, [beads_issue])
-
-        # Set an old hash to trigger update detection
-        sync_state.set_issue_hash("beads-123", "old_hash_value")
 
         # Mock Linear update response
         mock_linear_client.update_issue.return_value = make_linear_response(
@@ -206,7 +209,12 @@ class TestPushMode:
         sync_state: SyncState,
     ) -> None:
         """Test that push skips issues that haven't changed."""
-        # Setup: Create a Beads issue with external_ref
+        # Setup: Set last sync to NOW (recent sync)
+        sync_state.set_last_sync(datetime.now(UTC))
+        sync_state.save()
+
+        # Create a Beads issue with external_ref and OLD updated_at (before last sync)
+        old_time = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
         beads_issue: BeadsIssue = {
             "id": "beads-123",
             "title": "Unchanged Issue",
@@ -214,21 +222,14 @@ class TestPushMode:
             "status": "open",
             "priority": 2,
             "external_ref": "linear:linear-abc",
+            "updated_at": old_time,  # Updated BEFORE last sync
         }
         write_beads_issues(beads_store, [beads_issue])
-
-        # Set current hash to match (no changes)
-        current_hash = sync_state.compute_issue_hash(beads_issue)
-        sync_state.set_issue_hash("beads-123", current_hash)
-
-        # Also set combined push hash to trigger skip at collection level
-        sync_state.update_push_hash([beads_issue])
-        sync_state.save()
 
         # Execute
         result = sync_engine.push()
 
-        # Verify - entire push is skipped via combined hash optimization
+        # Verify - issue is skipped because updated_at < last_sync
         assert len(result.skipped) == 1
         assert result.skipped[0] == "beads-123"
         assert len(result.created) == 0
@@ -458,7 +459,12 @@ class TestNoChangeOptimization:
         sync_state: SyncState,
     ) -> None:
         """Test that push is skipped entirely when no issues have changed."""
-        # Setup: Create Beads issues
+        # Setup: Set last sync to NOW (recent sync)
+        sync_state.set_last_sync(datetime.now(UTC))
+        sync_state.save()
+
+        # Create Beads issues with OLD updated_at (before last sync)
+        old_time = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
         beads_issues: list[BeadsIssue] = [
             {
                 "id": "beads-123",
@@ -466,6 +472,7 @@ class TestNoChangeOptimization:
                 "status": "open",
                 "priority": 2,
                 "external_ref": "linear:linear-abc",
+                "updated_at": old_time,
             },
             {
                 "id": "beads-456",
@@ -473,19 +480,16 @@ class TestNoChangeOptimization:
                 "status": "closed",
                 "priority": 3,
                 "external_ref": "linear:linear-def",
+                "updated_at": old_time,
             },
         ]
         for issue in beads_issues:
             beads_store.write_issue(issue)
 
-        # Set push hash to match current state (no changes)
-        sync_state.update_push_hash(beads_issues)
-        sync_state.save()
-
         # Execute
         result = sync_engine.push()
 
-        # Verify all skipped
+        # Verify all skipped (both updated before last_sync)
         assert len(result.skipped) == 2
         assert len(result.created) == 0
         assert len(result.updated) == 0
@@ -502,28 +506,19 @@ class TestNoChangeOptimization:
         sync_state: SyncState,
     ) -> None:
         """Test that push runs when an issue changes after previous push."""
-        # Setup: Create Beads issue
-        original_issue: BeadsIssue = {
-            "id": "beads-123",
-            "title": "Original Title",
-            "status": "open",
-            "priority": 2,
-            "external_ref": "linear:linear-abc",
-        }
-        write_beads_issues(beads_store, [original_issue])
-
-        # Set push hash for original state
-        sync_state.update_push_hash([original_issue])
-        sync_state.set_issue_hash("beads-123", sync_state.compute_issue_hash(original_issue))
+        # Setup: Set last sync to 1 hour ago
+        sync_state.set_last_sync(datetime.now(UTC) - timedelta(hours=1))
         sync_state.save()
 
-        # Modify the issue
+        # Create a modified issue with a RECENT updated_at (after last_sync)
+        recent_time = datetime.now(UTC).isoformat()
         modified_issue: BeadsIssue = {
             "id": "beads-123",
             "title": "Modified Title",
             "status": "in_progress",
             "priority": 1,
             "external_ref": "linear:linear-abc",
+            "updated_at": recent_time,  # Updated AFTER last sync
         }
         beads_store.write_issue(modified_issue)
 

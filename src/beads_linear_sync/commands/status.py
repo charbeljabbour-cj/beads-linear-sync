@@ -10,7 +10,7 @@ from argparse import ArgumentParser, Namespace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from beads_linear_sync.beads_store import BeadsStore
+from beads_linear_sync.beads_store import BeadsIssue, BeadsStore
 from beads_linear_sync.exceptions import BeadsError, ConfigurationError
 from beads_linear_sync.sync_state import SyncState
 
@@ -100,6 +100,9 @@ Use --verbose to see detailed issue lists."""
             unlinked_list: list[tuple[str, str]] = []  # (beads_id, title)
             changed_list: list[tuple[str, str]] = []  # (beads_id, title)
 
+            # Get last sync timestamp for change detection
+            last_sync = sync_state.get_last_sync()
+
             for issue in issues:
                 beads_id = issue.get("id", "unknown")
                 title = issue.get("title", "Untitled")
@@ -110,8 +113,8 @@ Use --verbose to see detailed issue lists."""
                     linear_id = external_ref[7:]
                     linked_list.append((beads_id, title, linear_id))
 
-                    # Check if issue has pending changes
-                    if sync_state.has_changed(beads_id, issue):
+                    # Check if issue has pending changes (updated after last sync)
+                    if self._has_pending_changes(issue, last_sync):
                         pending_changes += 1
                         changed_list.append((beads_id, title))
                 else:
@@ -174,6 +177,33 @@ Use --verbose to see detailed issue lists."""
         except Exception as e:
             self.logger.critical(f"Unexpected error: {e}", exc_info=args.verbose)
             return 1
+
+    def _has_pending_changes(
+        self, issue: BeadsIssue, last_sync: datetime | None
+    ) -> bool:
+        """Check if issue has pending changes based on updated_at.
+
+        Args:
+            issue: Beads issue dictionary
+            last_sync: Timestamp of last sync, or None if never synced
+
+        Returns:
+            True if issue was updated after last sync
+        """
+        if last_sync is None:
+            return True
+
+        updated_at_str = issue.get("updated_at")
+        if not updated_at_str:
+            return True
+
+        try:
+            updated_at = datetime.fromisoformat(updated_at_str)
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=UTC)
+            return updated_at > last_sync
+        except (ValueError, TypeError):
+            return True
 
     def _format_time_ago(self, dt: datetime) -> str:
         """Format a datetime as a human-readable time ago string.

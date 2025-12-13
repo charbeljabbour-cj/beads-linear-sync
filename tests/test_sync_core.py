@@ -308,192 +308,11 @@ class TestConflictResolver:
 
 
 class TestSyncState:
-    """Test hash computation, change detection, and state persistence."""
+    """Test sync state persistence.
 
-    def test_compute_issue_hash_consistent(self) -> None:
-        """Test that hash computation is consistent for same input."""
-        state = SyncState()
-
-        issue1 = {
-            "id": "issue-1",
-            "title": "Test Issue",
-            "status": "open",
-            "description": "Test description",
-            "priority": 2,
-        }
-
-        issue2 = {
-            "id": "issue-1",
-            "title": "Test Issue",
-            "status": "open",
-            "description": "Test description",
-            "priority": 2,
-        }
-
-        hash1 = state.compute_issue_hash(issue1)
-        hash2 = state.compute_issue_hash(issue2)
-
-        assert hash1 == hash2
-        assert len(hash1) == 64  # SHA256 produces 64 hex characters
-
-    def test_compute_issue_hash_different_for_changes(self) -> None:
-        """Test that hash changes when relevant fields change."""
-        state = SyncState()
-
-        base_issue = {
-            "id": "issue-1",
-            "title": "Test Issue",
-            "status": "open",
-            "description": "Test description",
-            "priority": 2,
-        }
-
-        # Different title
-        issue_different_title = {**base_issue, "title": "Different Title"}
-        assert state.compute_issue_hash(base_issue) != state.compute_issue_hash(
-            issue_different_title
-        )
-
-        # Different status
-        issue_different_status = {**base_issue, "status": "in_progress"}
-        assert state.compute_issue_hash(base_issue) != state.compute_issue_hash(
-            issue_different_status
-        )
-
-        # Different description
-        issue_different_desc = {**base_issue, "description": "Different description"}
-        assert state.compute_issue_hash(base_issue) != state.compute_issue_hash(
-            issue_different_desc
-        )
-
-        # Different priority
-        issue_different_priority = {**base_issue, "priority": 4}
-        assert state.compute_issue_hash(base_issue) != state.compute_issue_hash(
-            issue_different_priority
-        )
-
-    def test_compute_issue_hash_ignores_metadata(self) -> None:
-        """Test that hash ignores non-relevant fields like timestamps."""
-        state = SyncState()
-
-        issue1 = {
-            "id": "issue-1",
-            "title": "Test Issue",
-            "status": "open",
-            "description": "Test description",
-            "priority": 2,
-            "updated_at": "2024-01-15T12:00:00Z",
-            "created_at": "2024-01-01T10:00:00Z",
-        }
-
-        issue2 = {
-            "id": "issue-1",
-            "title": "Test Issue",
-            "status": "open",
-            "description": "Test description",
-            "priority": 2,
-            "updated_at": "2024-01-16T14:00:00Z",  # Different timestamp
-            "created_at": "2024-01-02T11:00:00Z",  # Different timestamp
-        }
-
-        # Hashes should be identical despite different timestamps
-        assert state.compute_issue_hash(issue1) == state.compute_issue_hash(issue2)
-
-    def test_compute_issue_hash_missing_fields(self) -> None:
-        """Test hash computation with missing fields uses defaults."""
-        state = SyncState()
-
-        issue_minimal = {"id": "issue-1"}
-        issue_complete = {
-            "id": "issue-1",
-            "title": "",
-            "status": "",
-            "description": "",
-            "priority": 2,
-        }
-
-        # Should produce same hash since missing fields use empty string defaults
-        assert state.compute_issue_hash(issue_minimal) == state.compute_issue_hash(issue_complete)
-
-    def test_has_changed_no_previous_hash(self) -> None:
-        """Test has_changed returns True when no previous hash exists."""
-        state = SyncState()
-
-        issue = {
-            "id": "issue-1",
-            "title": "Test Issue",
-            "status": "open",
-        }
-
-        assert state.has_changed("issue-1", issue) is True
-
-    def test_has_changed_detects_changes(self) -> None:
-        """Test has_changed correctly detects when issue has changed."""
-        state = SyncState()
-
-        original_issue = {
-            "id": "issue-1",
-            "title": "Original Title",
-            "status": "open",
-            "description": "Original description",
-            "priority": 2,
-        }
-
-        # Store original hash
-        original_hash = state.compute_issue_hash(original_issue)
-        state.set_issue_hash("issue-1", original_hash)
-
-        # Same issue - should not be changed
-        assert state.has_changed("issue-1", original_issue) is False
-
-        # Modified issue - should be changed
-        modified_issue = {**original_issue, "title": "Modified Title"}
-        assert state.has_changed("issue-1", modified_issue) is True
-
-    def test_get_set_issue_hash(self) -> None:
-        """Test getting and setting issue hashes."""
-        state = SyncState()
-
-        # Initially None
-        assert state.get_issue_hash("issue-1") is None
-
-        # Set and retrieve
-        state.set_issue_hash("issue-1", "abc123hash")
-        assert state.get_issue_hash("issue-1") == "abc123hash"
-
-        # Update existing
-        state.set_issue_hash("issue-1", "xyz789hash")
-        assert state.get_issue_hash("issue-1") == "xyz789hash"
-
-    def test_get_set_linear_mapping(self) -> None:
-        """Test getting and setting Linear issue mappings."""
-        state = SyncState()
-
-        # Initially None
-        assert state.get_linear_mapping("issue-1") is None
-
-        # Set and retrieve
-        state.set_linear_mapping("issue-1", "LINEAR-123")
-        assert state.get_linear_mapping("issue-1") == "LINEAR-123"
-
-        # Update existing
-        state.set_linear_mapping("issue-1", "LINEAR-456")
-        assert state.get_linear_mapping("issue-1") == "LINEAR-456"
-
-    def test_remove_linear_mapping(self) -> None:
-        """Test removing Linear issue mappings."""
-        state = SyncState()
-
-        # Set mapping
-        state.set_linear_mapping("issue-1", "LINEAR-123")
-        assert state.get_linear_mapping("issue-1") == "LINEAR-123"
-
-        # Remove mapping
-        state.remove_linear_mapping("issue-1")
-        assert state.get_linear_mapping("issue-1") is None
-
-        # Remove non-existent mapping (should not raise error)
-        state.remove_linear_mapping("issue-999")
+    SyncState is minimal - only tracks last_sync_timestamp.
+    Beads is the source of truth for issue data and mappings.
+    """
 
     def test_get_set_last_sync(self) -> None:
         """Test getting and setting last sync timestamp."""
@@ -510,125 +329,6 @@ class TestSyncState:
         assert retrieved is not None
         assert retrieved == now
 
-    def test_compute_combined_hash_consistent(self) -> None:
-        """Test combined hash is consistent for same issues."""
-        state = SyncState()
-
-        issues1 = [
-            {"id": "issue-1", "title": "First", "status": "open"},
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-        ]
-
-        issues2 = [
-            {"id": "issue-1", "title": "First", "status": "open"},
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-        ]
-
-        hash1 = state.compute_combined_hash(issues1)
-        hash2 = state.compute_combined_hash(issues2)
-
-        assert hash1 == hash2
-        assert len(hash1) == 64  # SHA256 hex
-
-    def test_compute_combined_hash_order_independent(self) -> None:
-        """Test combined hash is same regardless of input order (issues sorted by ID)."""
-        state = SyncState()
-
-        issues_order1 = [
-            {"id": "issue-1", "title": "First", "status": "open"},
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-        ]
-
-        issues_order2 = [
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-            {"id": "issue-1", "title": "First", "status": "open"},
-        ]
-
-        hash1 = state.compute_combined_hash(issues_order1)
-        hash2 = state.compute_combined_hash(issues_order2)
-
-        assert hash1 == hash2
-
-    def test_compute_combined_hash_detects_changes(self) -> None:
-        """Test combined hash changes when any issue changes."""
-        state = SyncState()
-
-        original_issues = [
-            {"id": "issue-1", "title": "First", "status": "open"},
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-        ]
-
-        # Change one issue
-        modified_issues = [
-            {"id": "issue-1", "title": "First Modified", "status": "open"},
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-        ]
-
-        original_hash = state.compute_combined_hash(original_issues)
-        modified_hash = state.compute_combined_hash(modified_issues)
-
-        assert original_hash != modified_hash
-
-    def test_should_skip_push_no_previous_hash(self) -> None:
-        """Test should_skip_push returns False when no previous push hash."""
-        state = SyncState()
-
-        issues = [{"id": "issue-1", "title": "Test", "status": "open"}]
-
-        # No previous hash - should not skip
-        assert state.should_skip_push(issues) is False
-
-    def test_should_skip_push_no_changes(self) -> None:
-        """Test should_skip_push returns True when nothing has changed."""
-        state = SyncState()
-
-        issues = [
-            {"id": "issue-1", "title": "First", "status": "open"},
-            {"id": "issue-2", "title": "Second", "status": "in_progress"},
-        ]
-
-        # Set initial push hash
-        state.update_push_hash(issues)
-
-        # Same issues - should skip
-        assert state.should_skip_push(issues) is True
-
-    def test_should_skip_push_detects_changes(self) -> None:
-        """Test should_skip_push returns False when issues have changed."""
-        state = SyncState()
-
-        original_issues = [
-            {"id": "issue-1", "title": "First", "status": "open"},
-        ]
-
-        # Set initial push hash
-        state.update_push_hash(original_issues)
-
-        # Modified issues - should not skip
-        modified_issues = [
-            {"id": "issue-1", "title": "First Modified", "status": "open"},
-        ]
-
-        assert state.should_skip_push(modified_issues) is False
-
-    def test_update_push_hash(self) -> None:
-        """Test updating push hash after successful push."""
-        state = SyncState()
-
-        issues = [{"id": "issue-1", "title": "Test", "status": "open"}]
-
-        # Initially no hash
-        assert state.last_beads_push_hash is None
-
-        # Update hash
-        state.update_push_hash(issues)
-
-        assert state.last_beads_push_hash is not None
-        assert len(state.last_beads_push_hash) == 64  # SHA256 hex
-
-        # Should now skip push for same issues
-        assert state.should_skip_push(issues) is True
-
     def test_load_nonexistent_file(self, tmp_path: Path) -> None:
         """Test loading state from non-existent file initializes empty state."""
         state_file = tmp_path / "nonexistent.json"
@@ -638,23 +338,15 @@ class TestSyncState:
 
         # Should initialize with empty state
         assert state.last_sync_timestamp is None
-        assert state.issue_hashes == {}
-        assert state.linear_mappings == {}
-        assert state.last_beads_push_hash is None
 
     def test_save_and_load_state(self, tmp_path: Path) -> None:
         """Test saving and loading state persistence."""
         state_file = tmp_path / "sync_state.json"
         state = SyncState(state_file)
 
-        # Set some state
-        state.set_issue_hash("issue-1", "hash123")
-        state.set_issue_hash("issue-2", "hash456")
-        state.set_linear_mapping("issue-1", "LINEAR-123")
-        state.set_linear_mapping("issue-2", "LINEAR-456")
+        # Set timestamp
         now = datetime.now(tz=UTC)
         state.set_last_sync(now)
-        state.last_beads_push_hash = "combined_hash_abc"
 
         # Save state
         state.save()
@@ -662,13 +354,6 @@ class TestSyncState:
         # Load into new instance
         state2 = SyncState(state_file)
         state2.load()
-
-        # Verify all data persisted
-        assert state2.get_issue_hash("issue-1") == "hash123"
-        assert state2.get_issue_hash("issue-2") == "hash456"
-        assert state2.get_linear_mapping("issue-1") == "LINEAR-123"
-        assert state2.get_linear_mapping("issue-2") == "LINEAR-456"
-        assert state2.last_beads_push_hash == "combined_hash_abc"
 
         # Check timestamp (allow small difference due to serialization)
         loaded_sync = state2.get_last_sync()
@@ -680,7 +365,7 @@ class TestSyncState:
         nested_path = tmp_path / "nested" / "dir" / "state.json"
         state = SyncState(nested_path)
 
-        state.set_issue_hash("issue-1", "hash123")
+        state.set_last_sync(datetime.now(tz=UTC))
         state.save()
 
         # Verify file was created and directory exists
@@ -699,15 +384,13 @@ class TestSyncState:
 
         # Should initialize with empty state instead of crashing
         assert state.last_sync_timestamp is None
-        assert state.issue_hashes == {}
-        assert state.linear_mappings == {}
 
     def test_save_atomic_write(self, tmp_path: Path) -> None:
         """Test save uses atomic write (temp file + rename)."""
         state_file = tmp_path / "state.json"
         state = SyncState(state_file)
 
-        state.set_issue_hash("issue-1", "hash123")
+        state.set_last_sync(datetime.now(tz=UTC))
         state.save()
 
         # Verify main file exists
