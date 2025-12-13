@@ -60,7 +60,9 @@ def find_beads_root(start_path: Path | None = None, max_depth: int = 10) -> Path
             break
         current = parent
 
-    logger.debug(f"No .beads directory found within {max_depth} levels of {start_path or Path.cwd()}")
+    logger.debug(
+        f"No .beads directory found within {max_depth} levels of {start_path or Path.cwd()}"
+    )
     return None
 
 

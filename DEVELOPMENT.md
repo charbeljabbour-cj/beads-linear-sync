@@ -234,24 +234,34 @@ beads-linear-sync config keys
    - Go to Linear → Settings → API → Personal API keys
    - Create a new key
 
-2. **Configure the tool:**
-   ```bash
-   beads-linear-sync config set linear_api_key YOUR_KEY --global
-   beads-linear-sync config set linear_team_key YOUR_TEAM
-   ```
-
-3. **Test in a project with Beads:**
+2. **Configure using interactive setup (recommended):**
    ```bash
    cd your-project-with-beads
+   bls init
+   ```
+   This will:
+   - Prompt for your API key (hidden input)
+   - Verify it works
+   - Show your teams and let you select one
+   - Optionally select a project
+   - Save config to `.beads/linear_sync.toml`
 
+3. **Or configure manually:**
+   ```bash
+   bls config set linear_api_key YOUR_KEY --global
+   bls config set linear_team_key YOUR_TEAM
+   ```
+
+4. **Test sync:**
+   ```bash
    # Check current status
-   beads-linear-sync status
+   bls status
 
    # Dry-run to preview changes
-   beads-linear-sync push --dry-run
+   bls push --dry-run
 
    # Actually push (creates issues in Linear)
-   beads-linear-sync push
+   bls push
    ```
 
 ### Testing the Init Command
@@ -263,15 +273,27 @@ cd test-project
 mkdir .beads
 echo '{"id": "test-1", "title": "Test Issue"}' > .beads/issues.jsonl
 
-# Test init check
-beads-linear-sync init --check
+# Test init check (should show issues)
+bls init --check
 
-# Test init
-beads-linear-sync init
+# Run interactive init
+bls init
+# - Enter your API key when prompted
+# - Select a team from the list
+# - Optionally select a project
+# - Config is saved to .beads/linear_sync.toml
 
 # Verify files created
-ls -la .claude/hooks/
-cat .claude/settings.local.json
+cat .beads/linear_sync.toml    # API key, team, project
+cat .beads/.gitignore          # Should include linear_sync.toml
+ls -la .claude/hooks/          # Hook script
+cat .claude/settings.local.json # Hook config
+
+# Test reconfiguration
+bls init --force
+
+# Test without hooks
+bls init --force --no-hooks
 ```
 
 ### Testing Installation Methods
@@ -362,11 +384,14 @@ The release workflow will automatically:
 ### "Linear API key not provided"
 
 ```bash
-# Set via environment
+# Use interactive setup (recommended)
+bls init
+
+# Or set via environment
 export LINEAR_API_KEY=lin_api_...
 
 # Or via config
-beads-linear-sync config set linear_api_key YOUR_KEY --global
+bls config set linear_api_key YOUR_KEY --global
 ```
 
 ### "Could not auto-detect Beads JSONL path"

@@ -5,7 +5,7 @@ files that are created during 'beads-linear-sync init'.
 """
 
 # Shell hook script template
-HOOK_SCRIPT_TEMPLATE = '''#!/usr/bin/env bash
+HOOK_SCRIPT_TEMPLATE = """#!/usr/bin/env bash
 # beads-linear-sync hook for Claude Code
 # This script runs after each Claude Code session to sync Beads with Linear
 set -euo pipefail
@@ -38,10 +38,10 @@ fi
 
 # Run the sync (push mode by default, change to 'sync' for two-way)
 beads-linear-sync push || true
-'''
+"""
 
 # Claude settings template for hook configuration
-SETTINGS_TEMPLATE = '''{
+SETTINGS_TEMPLATE = """{
   "hooks": {
     "Stop": [
       {
@@ -51,7 +51,7 @@ SETTINGS_TEMPLATE = '''{
     ]
   }
 }
-'''
+"""
 
 # Alternative settings that merges with existing settings
 SETTINGS_HOOK_ENTRY = {

@@ -286,7 +286,7 @@ Subcommands:
         with path.open("w", encoding="utf-8") as f:
             for k, v in existing.items():
                 if isinstance(v, bool):
-                    f.write(f'{k} = {"true" if v else "false"}\n')
+                    f.write(f"{k} = {'true' if v else 'false'}\n")
                 elif isinstance(v, str):
                     # Escape the string properly
                     escaped = v.replace("\\", "\\\\").replace('"', '\\"')

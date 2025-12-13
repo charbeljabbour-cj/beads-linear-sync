@@ -12,6 +12,31 @@ from .exceptions import ConfigurationError
 from .logger import get_logger
 
 
+class LinearTeam(TypedDict):
+    """Linear team data."""
+
+    id: str
+    key: str
+    name: str
+
+
+class LinearProject(TypedDict):
+    """Linear project data."""
+
+    id: str
+    name: str
+    slugId: str
+    state: str
+
+
+class LinearViewer(TypedDict):
+    """Linear viewer (authenticated user) data."""
+
+    id: str
+    name: str
+    email: str
+
+
 class LinearIssue(TypedDict):
     """Linear issue response data."""
 
@@ -87,8 +112,12 @@ class LinearClient:
             from .config import get_config
 
             config = get_config()
-            self.api_key = api_key or config.get_linear_api_key() or os.environ.get("LINEAR_API_KEY")
-            self.team_id = team_id or config.get_linear_team_id() or os.environ.get("LINEAR_TEAM_ID")
+            self.api_key = (
+                api_key or config.get_linear_api_key() or os.environ.get("LINEAR_API_KEY")
+            )
+            self.team_id = (
+                team_id or config.get_linear_team_id() or os.environ.get("LINEAR_TEAM_ID")
+            )
             self.team_key = config.get_linear_team_key() or os.environ.get("LINEAR_TEAM_KEY")
             self.project_id = (
                 project_id or config.get_linear_project_id() or os.environ.get("LINEAR_PROJECT_ID")
@@ -479,3 +508,119 @@ class LinearClient:
 
         self.logger.info(f"Fetched {len(all_issues)} issues updated since {updated_after_str}")
         return all_issues  # type: ignore[return-value]
+
+    def verify_api_key(self) -> LinearViewer:
+        """Verify the API key by fetching the authenticated user.
+
+        Returns:
+            Viewer (authenticated user) data
+
+        Raises:
+            LinearAPIError: If API key is invalid or request fails
+        """
+        self.logger.debug("Verifying API key...")
+
+        query = """
+        query Viewer {
+            viewer {
+                id
+                name
+                email
+            }
+        }
+        """
+
+        data = self._graphql(query)
+        viewer = data.get("viewer")
+
+        if not viewer:
+            self.logger.error("Failed to verify API key - no viewer data")
+            raise LinearAPIError("Invalid API key or unable to fetch user data")
+
+        self.logger.info(f"Verified API key for: {viewer.get('name')} ({viewer.get('email')})")
+        return viewer  # type: ignore[return-value]
+
+    def get_teams(self) -> list[LinearTeam]:
+        """Fetch all teams accessible to the authenticated user.
+
+        Returns:
+            List of teams
+
+        Raises:
+            LinearAPIError: If request fails
+        """
+        self.logger.debug("Fetching teams...")
+
+        query = """
+        query Teams {
+            teams {
+                nodes {
+                    id
+                    key
+                    name
+                }
+            }
+        }
+        """
+
+        data = self._graphql(query)
+        teams = data.get("teams", {}).get("nodes", [])
+        self.logger.info(f"Fetched {len(teams)} teams")
+        return teams  # type: ignore[return-value]
+
+    def get_projects(self, team_id: str | None = None) -> list[LinearProject]:
+        """Fetch all projects, optionally filtered by team.
+
+        Args:
+            team_id: Optional team ID to filter projects
+
+        Returns:
+            List of projects
+
+        Raises:
+            LinearAPIError: If request fails
+        """
+        self.logger.debug(f"Fetching projects (team_id={team_id})...")
+
+        # Query with or without team filter
+        if team_id:
+            query = """
+            query TeamProjects($teamId: String!) {
+                team(id: $teamId) {
+                    projects {
+                        nodes {
+                            id
+                            name
+                            slugId
+                            state
+                        }
+                    }
+                }
+            }
+            """
+            data = self._graphql(query, {"teamId": team_id})
+            team_data = data.get("team")
+            if not team_data:
+                self.logger.warning(f"Team {team_id} not found")
+                return []
+            projects = team_data.get("projects", {}).get("nodes", [])
+        else:
+            query = """
+            query Projects {
+                projects {
+                    nodes {
+                        id
+                        name
+                        slugId
+                        state
+                    }
+                }
+            }
+            """
+            data = self._graphql(query)
+            projects = data.get("projects", {}).get("nodes", [])
+
+        # Filter to only active projects
+        active_projects = [p for p in projects if p.get("state") != "completed"]
+        self.logger.info(f"Fetched {len(active_projects)} active projects")
+        return active_projects  # type: ignore[return-value]

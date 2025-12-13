@@ -43,26 +43,47 @@ uv sync --all-extras
 
 ## Quick Start
 
+### Interactive Setup (Recommended)
+
+The easiest way to get started is the interactive setup wizard:
+
+```bash
+cd your-beads-project
+bls init
+```
+
+This will:
+1. Prompt for your Linear API key (hidden input)
+2. Verify the API key works
+3. Show your Linear teams and let you select one
+4. Optionally let you select a project
+5. Save configuration to `.beads/linear_sync.toml`
+6. Install Claude Code hooks for automatic sync
+
+### Manual Setup
+
+Alternatively, configure manually:
+
 1. **Set your Linear API key:**
 
    ```bash
-   beads-linear-sync config set linear_api_key YOUR_API_KEY
+   bls config set linear_api_key YOUR_API_KEY
    ```
 
 2. **Set your Linear team:**
 
    ```bash
    # Using team key (e.g., "ENG")
-   beads-linear-sync config set linear_team_key ENG
+   bls config set linear_team_key ENG
 
    # Or using team ID
-   beads-linear-sync config set linear_team_id YOUR_TEAM_ID
+   bls config set linear_team_id YOUR_TEAM_ID
    ```
 
 3. **Push Beads issues to Linear:**
 
    ```bash
-   beads-linear-sync push
+   bls push
    ```
 
 ## Commands
@@ -102,15 +123,23 @@ Display sync statistics and status information.
 beads-linear-sync status
 ```
 
-### `init` - Initialize in a project
+### `init` - Interactive Setup
 
-Set up beads-linear-sync hooks in a Beads project for automatic syncing.
+Interactive setup wizard for configuring Linear integration.
 
 ```bash
-beads-linear-sync init              # Initialize with push mode
-beads-linear-sync init --mode sync  # Initialize with two-way sync
-beads-linear-sync init --check      # Check current configuration
+bls init                # Interactive setup (prompts for API key, team, project)
+bls init --check        # Check current configuration
+bls init --force        # Reconfigure existing project
+bls init --no-hooks     # Config only, skip Claude Code hooks
 ```
+
+The wizard:
+- Prompts for your Linear API key (hidden input for security)
+- Verifies the API key by authenticating with Linear
+- Shows your available teams and lets you select one
+- Shows available projects and lets you optionally select one
+- Saves configuration to `.beads/linear_sync.toml` (not committed to git)
 
 ### `config` - Manage configuration
 
@@ -166,12 +195,15 @@ beads-linear-sync integrates with [Claude Code](https://claude.ai/code) via hook
 ### Automatic Setup
 
 ```bash
-beads-linear-sync init
+bls init
 ```
 
-This creates:
+The interactive setup creates:
+- `.beads/linear_sync.toml` - Configuration (API key, team, project)
 - `.claude/hooks/beads_linear_sync.sh` - Hook script
 - `.claude/settings.local.json` - Hook configuration
+
+**Note:** The config file contains your API key and is automatically added to `.beads/.gitignore`.
 
 ### Manual Setup
 

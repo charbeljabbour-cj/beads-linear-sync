@@ -280,7 +280,7 @@ def save_config(
     """
     import contextlib
 
-    import tomli_w  # type: ignore[import-not-found]
+    import tomli_w
 
     existing: dict[str, Any] = {}
 
