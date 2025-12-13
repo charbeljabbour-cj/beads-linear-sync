@@ -483,7 +483,7 @@ class LinearClient:
         self.logger.debug(f"Fetching issues updated since {updated_after_str}")
 
         query = """
-        query IssuesUpdatedSince($teamId: String!, $updatedAfter: DateTime!, $first: Int!, $after: String) {
+        query IssuesUpdatedSince($teamId: ID!, $updatedAfter: DateTimeOrDuration!, $first: Int!, $after: String) {
             issues(
                 filter: {
                     team: { id: { eq: $teamId } }
