@@ -626,7 +626,7 @@ class SyncEngine:
                 self.logger.debug(f"Issue {beads_id} not modified since last sync, skipping")
                 result.skipped.append(beads_id)
                 return
-            self._update_linear_issue(issue, linear_id, result, milestone_id)
+            self._update_linear_issue(issue, linear_id, result, parent_linear_id, milestone_id)
         else:
             # New issue - create in Linear
             self._create_linear_issue(issue, result, parent_linear_id, milestone_id)
@@ -715,6 +715,7 @@ class SyncEngine:
         issue: BeadsIssue,
         linear_id: str,
         result: SyncResult,
+        parent_id: str | None = None,
         milestone_id: str | None = None,
     ) -> None:
         """Update an existing Linear issue."""
@@ -747,6 +748,7 @@ class SyncEngine:
                 state_id=state_id,
                 priority=self._map_priority(priority),
                 label_ids=label_ids if label_ids else None,
+                parent_id=parent_id,
                 milestone_id=milestone_id,
             )
 
