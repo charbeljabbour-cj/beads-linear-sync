@@ -63,17 +63,17 @@ uv add beads-linear-sync --dev
 
 Add to your shell profile (`.bashrc`, `.zshrc`, etc.):
 
+**Option A: Interactive Setup (Recommended)**
+```bash
+bls init
+```
+This walks you through configuration interactively and saves to `.beads/linear_sync.toml`.
+
+**Option B: Environment Variables**
 ```bash
 export LINEAR_API_KEY="lin_api_your_key_here"
 export LINEAR_TEAM_KEY="YOUR"  # Your team's short key (e.g., "ENG", "PROD")
 # Optional: export LINEAR_PROJECT_ID="project-uuid-here"
-```
-
-Or create a `.env` file in your project root:
-```env
-LINEAR_API_KEY=lin_api_your_key_here
-LINEAR_TEAM_KEY=YOUR
-LINEAR_PROJECT_ID=optional-project-id
 ```
 
 ### Step 4: Create Claude Hook Files
@@ -340,14 +340,14 @@ This file should be committed to git for consistent sync across machines.
 
 ### "LINEAR_API_KEY not set"
 
-Ensure the environment variable is exported:
+Run the interactive setup to configure:
 ```bash
-echo $LINEAR_API_KEY  # Should show your key
+bls init
 ```
 
-If using `.env` file, ensure it's loaded:
+Or ensure the environment variable is exported:
 ```bash
-source .env
+echo $LINEAR_API_KEY  # Should show your key
 ```
 
 ### "Team not found"
@@ -402,11 +402,7 @@ For more complex setups, customize the hook script:
 ```bash
 #!/bin/bash
 # Custom hook with additional features
-
-# Load environment from .env
-if [ -f ".env" ]; then
-    export $(grep -v '^#' .env | xargs)
-fi
+# Config is loaded from .beads/linear_sync.toml (run 'bls init' to configure)
 
 # Skip sync for certain branches
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
@@ -416,10 +412,7 @@ if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
 fi
 
 # Run sync with custom options
-uv run python -m beads_linear_sync.cli \
-    --mode push \
-    --state-file .beads/sync_state.json \
-    -v
+bls push --state-file .beads/sync_state.json -v
 ```
 
 ### Multiple Linear Teams
