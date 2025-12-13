@@ -45,6 +45,33 @@ class LinearLabel(TypedDict):
     color: str
 
 
+class LinearMilestone(TypedDict):
+    """Linear milestone (formerly known as project milestone)."""
+
+    id: str
+    name: str
+    description: str | None
+    targetDate: str | None
+    sortOrder: float
+
+
+class MilestoneCreateInput(TypedDict):
+    """Input for creating a Linear milestone."""
+
+    name: str
+    teamIds: list[str]
+    description: NotRequired[str]
+    targetDate: NotRequired[str]
+
+
+class MilestoneUpdateInput(TypedDict):
+    """Input for updating a Linear milestone."""
+
+    name: NotRequired[str]
+    description: NotRequired[str]
+    targetDate: NotRequired[str]
+
+
 class LinearIssue(TypedDict):
     """Linear issue response data."""
 
@@ -75,6 +102,7 @@ class IssueCreateInput(TypedDict):
     priority: NotRequired[int]
     labelIds: NotRequired[list[str]]
     parentId: NotRequired[str]
+    projectMilestoneId: NotRequired[str]
 
 
 class IssueUpdateInput(TypedDict):
@@ -86,6 +114,7 @@ class IssueUpdateInput(TypedDict):
     priority: NotRequired[int]
     labelIds: NotRequired[list[str]]
     parentId: NotRequired[str]
+    projectMilestoneId: NotRequired[str]
 
 
 class LinearAPIError(Exception):
@@ -304,6 +333,7 @@ class LinearClient:
         priority: int | None = None,
         label_ids: list[str] | None = None,
         parent_id: str | None = None,
+        milestone_id: str | None = None,
     ) -> LinearIssue:
         """Create a new Linear issue.
 
@@ -314,6 +344,7 @@ class LinearClient:
             priority: Issue priority 0-4 (optional)
             label_ids: List of label IDs to apply (optional)
             parent_id: Parent issue ID for sub-issues (optional)
+            milestone_id: Milestone ID to associate with (optional)
 
         Returns:
             Created issue data
@@ -345,6 +376,9 @@ class LinearClient:
 
         if parent_id:
             input_data["parentId"] = parent_id
+
+        if milestone_id:
+            input_data["projectMilestoneId"] = milestone_id
 
         mutation = """
         mutation IssueCreate($input: IssueCreateInput!) {
@@ -384,6 +418,7 @@ class LinearClient:
         priority: int | None = None,
         label_ids: list[str] | None = None,
         parent_id: str | None = None,
+        milestone_id: str | None = None,
     ) -> LinearIssue:
         """Update an existing Linear issue.
 
@@ -395,6 +430,7 @@ class LinearClient:
             priority: New priority 0-4 (optional)
             label_ids: List of label IDs to apply (optional)
             parent_id: Parent issue ID for sub-issues (optional)
+            milestone_id: Milestone ID to associate with (optional)
 
         Returns:
             Updated issue data
@@ -421,6 +457,9 @@ class LinearClient:
 
         if parent_id is not None:
             input_data["parentId"] = parent_id
+
+        if milestone_id is not None:
+            input_data["projectMilestoneId"] = milestone_id
 
         if not input_data:
             self.logger.error("No fields provided for update")
@@ -800,3 +839,196 @@ class LinearClient:
         # Create new label
         label = self.create_label(name, color)
         return label["id"]
+
+    # =========================================================================
+    # Milestone Methods
+    # =========================================================================
+
+    def get_milestones(self) -> list[LinearMilestone]:
+        """Fetch all milestones for the current project.
+
+        Returns:
+            List of milestones
+
+        Raises:
+            LinearAPIError: If request fails
+            ConfigurationError: If no project_id is configured
+        """
+        if not self.project_id:
+            self.logger.warning("No project_id configured, cannot fetch milestones")
+            return []
+
+        self.logger.debug(f"Fetching milestones for project {self.project_id}...")
+
+        query = """
+        query ProjectMilestones($projectId: String!) {
+            project(id: $projectId) {
+                projectMilestones {
+                    nodes {
+                        id
+                        name
+                        description
+                        targetDate
+                        sortOrder
+                    }
+                }
+            }
+        }
+        """
+
+        data = self._graphql(query, {"projectId": self.project_id})
+        project_data = data.get("project")
+        if not project_data:
+            self.logger.warning(f"Project {self.project_id} not found")
+            return []
+
+        milestones = project_data.get("projectMilestones", {}).get("nodes", [])
+        self.logger.info(f"Fetched {len(milestones)} milestones")
+        return milestones  # type: ignore[return-value]
+
+    def create_milestone(
+        self,
+        name: str,
+        description: str | None = None,
+        target_date: str | None = None,
+    ) -> LinearMilestone:
+        """Create a new milestone in the current project.
+
+        Args:
+            name: Milestone name
+            description: Milestone description (optional)
+            target_date: Target date in ISO format (optional)
+
+        Returns:
+            Created milestone data
+
+        Raises:
+            LinearAPIError: If creation fails
+            ConfigurationError: If no project_id is configured
+        """
+        if not self.project_id:
+            raise ConfigurationError("project_id is required to create milestones")
+
+        team_id = self.get_team_id()
+        self.logger.debug(f"Creating milestone '{name}' in project {self.project_id}")
+
+        input_data: MilestoneCreateInput = {
+            "name": name,
+            "teamIds": [team_id],
+        }
+
+        if description:
+            input_data["description"] = description
+
+        if target_date:
+            input_data["targetDate"] = target_date
+
+        mutation = """
+        mutation ProjectMilestoneCreate($projectId: String!, $input: ProjectMilestoneCreateInput!) {
+            projectMilestoneCreate(projectId: $projectId, input: $input) {
+                projectMilestone {
+                    id
+                    name
+                    description
+                    targetDate
+                    sortOrder
+                }
+            }
+        }
+        """
+
+        data = self._graphql(mutation, {"projectId": self.project_id, "input": input_data})
+        milestone_data = data.get("projectMilestoneCreate", {}).get("projectMilestone")
+
+        if not milestone_data:
+            self.logger.error(f"Failed to create milestone '{name}'")
+            raise LinearAPIError(f"Failed to create milestone '{name}'")
+
+        self.logger.info(f"Created milestone '{name}' (ID: {milestone_data['id']})")
+        return milestone_data  # type: ignore[return-value]
+
+    def update_milestone(
+        self,
+        milestone_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        target_date: str | None = None,
+    ) -> LinearMilestone:
+        """Update an existing milestone.
+
+        Args:
+            milestone_id: Milestone ID to update
+            name: New name (optional)
+            description: New description (optional)
+            target_date: New target date in ISO format (optional)
+
+        Returns:
+            Updated milestone data
+
+        Raises:
+            LinearAPIError: If update fails
+        """
+        input_data: MilestoneUpdateInput = {}
+
+        if name is not None:
+            input_data["name"] = name
+
+        if description is not None:
+            input_data["description"] = description
+
+        if target_date is not None:
+            input_data["targetDate"] = target_date
+
+        if not input_data:
+            self.logger.error("No fields provided for milestone update")
+            raise ValueError("At least one field must be provided for update")
+
+        self.logger.debug(f"Updating milestone {milestone_id}: {list(input_data.keys())}")
+
+        mutation = """
+        mutation ProjectMilestoneUpdate($id: String!, $input: ProjectMilestoneUpdateInput!) {
+            projectMilestoneUpdate(id: $id, input: $input) {
+                projectMilestone {
+                    id
+                    name
+                    description
+                    targetDate
+                    sortOrder
+                }
+            }
+        }
+        """
+
+        data = self._graphql(mutation, {"id": milestone_id, "input": input_data})
+        milestone_data = data.get("projectMilestoneUpdate", {}).get("projectMilestone")
+
+        if not milestone_data:
+            self.logger.error(f"Failed to update milestone {milestone_id}")
+            raise LinearAPIError(f"Failed to update milestone {milestone_id}")
+
+        self.logger.info(f"Updated milestone '{milestone_data['name']}'")
+        return milestone_data  # type: ignore[return-value]
+
+    def get_or_create_milestone(self, name: str, description: str | None = None) -> str:
+        """Get a milestone by name, creating it if it doesn't exist.
+
+        Args:
+            name: Milestone name
+            description: Milestone description if creating (optional)
+
+        Returns:
+            Milestone ID
+
+        Raises:
+            LinearAPIError: If operation fails
+        """
+        # Check if milestone already exists
+        milestones = self.get_milestones()
+        for milestone in milestones:
+            if milestone["name"].lower() == name.lower():
+                self.logger.debug(f"Found existing milestone '{name}' (ID: {milestone['id']})")
+                return milestone["id"]
+
+        # Create new milestone
+        milestone = self.create_milestone(name, description)
+        return milestone["id"]

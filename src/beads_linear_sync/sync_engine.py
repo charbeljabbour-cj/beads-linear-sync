@@ -108,6 +108,9 @@ class SyncEngine:
         # Cache labels (name -> id) on first use
         self._label_cache: dict[str, str] | None = None
 
+        # Cache milestones (beads_id -> milestone_id) for epic resolution
+        self._milestone_cache: dict[str, str] = {}
+
     def _get_label_id(self, issue_type: str) -> str | None:
         """Get or create label ID for an issue type."""
         if not issue_type:
@@ -172,13 +175,21 @@ class SyncEngine:
             issue.get("id", ""): issue for issue in beads_issues if issue.get("id")
         }
 
-        # Separate epics and non-epics (process epics first)
+        # Separate issues by type for ordered processing
+        # Order: epics -> features -> tasks/bugs/chores
         epics = [i for i in beads_issues if i.get("issue_type", "").lower() == "epic"]
-        non_epics = [i for i in beads_issues if i.get("issue_type", "").lower() != "epic"]
+        features = [i for i in beads_issues if i.get("issue_type", "").lower() == "feature"]
+        tasks = [
+            i for i in beads_issues
+            if i.get("issue_type", "").lower() in ("task", "bug", "chore", "")
+        ]
 
-        self.logger.debug(f"Processing {len(epics)} epics first, then {len(non_epics)} other issues")
+        self.logger.debug(
+            f"Processing in order: {len(epics)} epics, "
+            f"{len(features)} features, {len(tasks)} tasks/bugs/chores"
+        )
 
-        # Phase 1: Process epics
+        # Phase 1: Process epics as milestones
         for issue in epics:
             beads_id = issue.get("id")
             if not beads_id:
@@ -186,23 +197,42 @@ class SyncEngine:
                 continue
 
             try:
-                self._sync_issue(issue, result, last_sync)
+                self._sync_epic_to_milestone(issue, result, last_sync)
             except Exception as e:
                 self.logger.error(f"Failed to sync epic {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
 
-        # Phase 2: Process non-epics with parent resolution
-        for issue in non_epics:
+        # Phase 2: Process features (linked to milestones, no parent issue)
+        for issue in features:
             beads_id = issue.get("id")
             if not beads_id:
                 self.logger.warning("Skipping issue without ID")
                 continue
 
             try:
-                parent_linear_id = self._find_epic_parent(issue, beads_id_to_issue)
-                self._sync_issue(issue, result, last_sync, parent_linear_id)
+                # Find milestone from epic dependency
+                milestone_id = self._find_parent_milestone_id(issue, beads_id_to_issue)
+                # Features don't have parent issues, only milestone association
+                self._sync_issue(issue, result, last_sync, None, milestone_id)
             except Exception as e:
-                self.logger.error(f"Failed to sync issue {beads_id}: {e}")
+                self.logger.error(f"Failed to sync feature {beads_id}: {e}")
+                result.failed.append((beads_id, str(e)))
+
+        # Phase 3: Process tasks/bugs/chores (as sub-issues under features)
+        for issue in tasks:
+            beads_id = issue.get("id")
+            if not beads_id:
+                self.logger.warning("Skipping issue without ID")
+                continue
+
+            try:
+                # Find milestone from epic dependency (may be indirect through feature)
+                milestone_id = self._find_parent_milestone_id(issue, beads_id_to_issue)
+                # Find parent Linear issue ID for sub-issues (features as parents)
+                parent_linear_id = self._find_feature_parent(issue, beads_id_to_issue)
+                self._sync_issue(issue, result, last_sync, parent_linear_id, milestone_id)
+            except Exception as e:
+                self.logger.error(f"Failed to sync task {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
 
         # Update sync timestamp
@@ -214,10 +244,14 @@ class SyncEngine:
         self.logger.info(f"Push complete: {result.summary()}")
         return result
 
-    def _find_epic_parent(
+    def _find_parent_milestone_id(
         self, issue: BeadsIssue, beads_id_to_issue: dict[str, BeadsIssue]
     ) -> str | None:
-        """Find the Linear ID of an epic parent for this issue."""
+        """Find the milestone ID from an epic parent for this issue.
+
+        Walks up the dependency chain to find an epic parent and returns
+        its milestone ID from the cache.
+        """
         dependencies = issue.get("dependencies", [])
         if not dependencies:
             return None
@@ -232,10 +266,59 @@ class SyncEngine:
                 continue
 
             if parent_issue.get("issue_type", "").lower() == "epic":
+                # Check cache first (populated during Phase 1)
+                if depends_on_id in self._milestone_cache:
+                    milestone_id = self._milestone_cache[depends_on_id]
+                    self.logger.debug(
+                        f"Found epic parent {depends_on_id} -> milestone {milestone_id}"
+                    )
+                    return milestone_id
+
+                # Fallback: extract from external_ref
+                parent_external_ref = parent_issue.get("external_ref")
+                milestone_id = self._extract_milestone_id(parent_external_ref)
+                if milestone_id:
+                    self._milestone_cache[depends_on_id] = milestone_id
+                    self.logger.debug(
+                        f"Found epic parent {depends_on_id} -> milestone {milestone_id}"
+                    )
+                    return milestone_id
+
+        return None
+
+    def _find_feature_parent(
+        self, issue: BeadsIssue, beads_id_to_issue: dict[str, BeadsIssue]
+    ) -> str | None:
+        """Find the Linear issue ID of a feature parent for sub-issues (tasks).
+
+        Tasks depend on features, which become parent issues in Linear.
+        """
+        issue_type = issue.get("issue_type", "").lower()
+        # Only tasks should have feature parents
+        if issue_type not in ("task", "bug", "chore"):
+            return None
+
+        dependencies = issue.get("dependencies", [])
+        if not dependencies:
+            return None
+
+        for dep in dependencies:
+            depends_on_id = dep.get("depends_on_id")
+            if not depends_on_id:
+                continue
+
+            parent_issue = beads_id_to_issue.get(depends_on_id)
+            if not parent_issue:
+                continue
+
+            parent_type = parent_issue.get("issue_type", "").lower()
+            if parent_type == "feature":
                 parent_external_ref = parent_issue.get("external_ref")
                 linear_id = self._extract_linear_id(parent_external_ref)
                 if linear_id:
-                    self.logger.debug(f"Found epic parent {depends_on_id} -> Linear {linear_id}")
+                    self.logger.debug(
+                        f"Found feature parent {depends_on_id} -> Linear {linear_id}"
+                    )
                     return linear_id
 
         return None
@@ -277,6 +360,116 @@ class SyncEngine:
         except (ValueError, TypeError):
             # Invalid timestamp, assume needs sync
             return True
+
+    def _sync_epic_to_milestone(
+        self, issue: BeadsIssue, result: SyncResult, last_sync: datetime | None
+    ) -> None:
+        """Sync a Beads epic to a Linear milestone.
+
+        Epics are synced as milestones instead of regular issues.
+        The milestone ID is stored as external_ref: 'linear:milestone:<id>'.
+
+        Args:
+            issue: Beads epic issue to sync
+            result: SyncResult to update
+            last_sync: Timestamp of last sync for change detection
+        """
+        beads_id = issue.get("id", "unknown")
+        title = issue.get("title", "Untitled")
+        external_ref = issue.get("external_ref")
+
+        self.logger.debug(f"Processing epic {beads_id} as milestone: {title}")
+
+        milestone_id = self._extract_milestone_id(external_ref)
+
+        if milestone_id:
+            # Epic already mapped to milestone - check if needs update
+            if not self._needs_sync(issue, last_sync):
+                self.logger.debug(f"Epic {beads_id} not modified since last sync, skipping")
+                result.skipped.append(beads_id)
+                # Still cache the milestone ID for child resolution
+                self._milestone_cache[beads_id] = milestone_id
+                return
+            self._update_milestone(issue, milestone_id, result)
+        else:
+            # New epic - create milestone
+            self._create_milestone(issue, result)
+
+    def _create_milestone(self, issue: BeadsIssue, result: SyncResult) -> None:
+        """Create a new Linear milestone for a Beads epic."""
+        beads_id = issue.get("id", "unknown")
+        title = issue.get("title", "Untitled")
+        description = issue.get("description", "")
+
+        self.logger.info(f"Creating Linear milestone for epic {beads_id}: {title}")
+
+        if self.dry_run:
+            self.logger.info(f"[DRY-RUN] Would create milestone: {title}")
+            result.created.append(beads_id)
+            return
+
+        try:
+            milestone = self.linear_client.create_milestone(
+                name=title,
+                description=self._format_description(description, beads_id),
+            )
+
+            milestone_id = milestone["id"]
+            self.logger.info(f"Created milestone '{title}' (ID: {milestone_id})")
+
+            # Cache for child resolution
+            self._milestone_cache[beads_id] = milestone_id
+
+            # Update Beads issue with external_ref
+            self._update_beads_milestone_ref(issue, milestone_id)
+
+            result.created.append(beads_id)
+
+        except Exception as e:
+            raise LinearSyncError(f"Failed to create milestone for epic {beads_id}") from e
+
+    def _update_milestone(
+        self, issue: BeadsIssue, milestone_id: str, result: SyncResult
+    ) -> None:
+        """Update an existing Linear milestone."""
+        beads_id = issue.get("id", "unknown")
+        title = issue.get("title", "Untitled")
+        description = issue.get("description", "")
+
+        self.logger.info(f"Updating milestone {milestone_id} from epic {beads_id}")
+
+        # Cache for child resolution
+        self._milestone_cache[beads_id] = milestone_id
+
+        if self.dry_run:
+            self.logger.info(f"[DRY-RUN] Would update milestone {milestone_id}: {title}")
+            result.updated.append(beads_id)
+            return
+
+        try:
+            self.linear_client.update_milestone(
+                milestone_id=milestone_id,
+                name=title,
+                description=self._format_description(description, beads_id),
+            )
+
+            self.logger.info(f"Updated milestone {milestone_id}")
+            result.updated.append(beads_id)
+
+        except Exception as e:
+            raise LinearSyncError(f"Failed to update milestone {milestone_id}") from e
+
+    def _update_beads_milestone_ref(self, issue: BeadsIssue, milestone_id: str) -> None:
+        """Update Beads issue with Linear milestone external_ref."""
+        beads_id = issue.get("id", "unknown")
+        external_ref = f"linear:milestone:{milestone_id}"
+
+        self.logger.debug(f"Setting external_ref for epic {beads_id}: {external_ref}")
+
+        issue["external_ref"] = external_ref
+        self.beads_store.write_issue(issue)
+
+        self.logger.info(f"Updated epic {beads_id} with external_ref: {external_ref}")
 
     def pull(self) -> SyncResult:
         """Pull changes from Linear to Beads.
@@ -407,6 +600,7 @@ class SyncEngine:
         result: SyncResult,
         last_sync: datetime | None,
         parent_linear_id: str | None = None,
+        milestone_id: str | None = None,
     ) -> None:
         """Sync a single Beads issue to Linear.
 
@@ -415,6 +609,7 @@ class SyncEngine:
             result: SyncResult to update
             last_sync: Timestamp of last sync for change detection
             parent_linear_id: Linear ID of parent issue for sub-issues
+            milestone_id: Linear milestone ID to associate with (for features under epics)
         """
         beads_id = issue.get("id", "unknown")
         title = issue.get("title", "Untitled")
@@ -430,21 +625,39 @@ class SyncEngine:
                 self.logger.debug(f"Issue {beads_id} not modified since last sync, skipping")
                 result.skipped.append(beads_id)
                 return
-            self._update_linear_issue(issue, linear_id, result)
+            self._update_linear_issue(issue, linear_id, result, milestone_id)
         else:
             # New issue - create in Linear
-            self._create_linear_issue(issue, result, parent_linear_id)
+            self._create_linear_issue(issue, result, parent_linear_id, milestone_id)
 
     def _extract_linear_id(self, external_ref: str | None) -> str | None:
-        """Extract Linear issue ID from external_ref."""
+        """Extract Linear issue ID from external_ref.
+
+        Handles both 'linear:<id>' and 'linear:milestone:<id>' formats.
+        Returns None for milestone refs.
+        """
         if not external_ref:
             return None
+        if external_ref.startswith("linear:milestone:"):
+            return None  # Not a regular issue
         if external_ref.startswith("linear:"):
             return external_ref[7:]
         return None
 
+    def _extract_milestone_id(self, external_ref: str | None) -> str | None:
+        """Extract Linear milestone ID from external_ref."""
+        if not external_ref:
+            return None
+        if external_ref.startswith("linear:milestone:"):
+            return external_ref[17:]
+        return None
+
     def _create_linear_issue(
-        self, issue: BeadsIssue, result: SyncResult, parent_id: str | None = None
+        self,
+        issue: BeadsIssue,
+        result: SyncResult,
+        parent_id: str | None = None,
+        milestone_id: str | None = None,
     ) -> None:
         """Create a new Linear issue for a Beads issue."""
         beads_id = issue.get("id", "unknown")
@@ -462,6 +675,10 @@ class SyncEngine:
             label_ids.append(label_id)
 
         self.logger.info(f"Creating Linear issue for Beads {beads_id}: {title}")
+        if milestone_id:
+            self.logger.debug(f"  -> Associated with milestone: {milestone_id}")
+        if parent_id:
+            self.logger.debug(f"  -> Sub-issue of parent: {parent_id}")
 
         if self.dry_run:
             self.logger.info(f"[DRY-RUN] Would create Linear issue: {title}")
@@ -476,6 +693,7 @@ class SyncEngine:
                 priority=self._map_priority(priority),
                 label_ids=label_ids if label_ids else None,
                 parent_id=parent_id,
+                milestone_id=milestone_id,
             )
 
             linear_id = linear_issue["id"]
@@ -492,7 +710,11 @@ class SyncEngine:
             raise LinearSyncError(f"Failed to create Linear issue for {beads_id}") from e
 
     def _update_linear_issue(
-        self, issue: BeadsIssue, linear_id: str, result: SyncResult
+        self,
+        issue: BeadsIssue,
+        linear_id: str,
+        result: SyncResult,
+        milestone_id: str | None = None,
     ) -> None:
         """Update an existing Linear issue."""
         beads_id = issue.get("id", "unknown")
@@ -524,6 +746,7 @@ class SyncEngine:
                 state_id=state_id,
                 priority=self._map_priority(priority),
                 label_ids=label_ids if label_ids else None,
+                milestone_id=milestone_id,
             )
 
             self.logger.info(f"Updated Linear issue {linear_id}")
