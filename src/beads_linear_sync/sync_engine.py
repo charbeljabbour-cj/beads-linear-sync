@@ -409,13 +409,14 @@ class SyncEngine:
             return
 
         try:
-            milestone = self.linear_client.create_milestone(
+            # Use get_or_create to handle the case where milestone already exists
+            # (e.g., if a previous sync created it but failed to update external_ref)
+            milestone_id = self.linear_client.get_or_create_milestone(
                 name=title,
                 description=self._format_description(description, beads_id),
             )
 
-            milestone_id = milestone["id"]
-            self.logger.info(f"Created milestone '{title}' (ID: {milestone_id})")
+            self.logger.info(f"Created/found milestone '{title}' (ID: {milestone_id})")
 
             # Cache for child resolution
             self._milestone_cache[beads_id] = milestone_id

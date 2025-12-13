@@ -220,20 +220,17 @@ class TestEpicToMilestoneSync:
         }
         write_beads_issues(beads_store, [beads_issue])
 
-        # Mock milestone creation
-        mock_linear_client.create_milestone.return_value = make_milestone_response(
-            milestone_id="milestone-abc",
-            name="Epic: User Authentication",
-        )
+        # Mock milestone creation (uses get_or_create for idempotency)
+        mock_linear_client.get_or_create_milestone.return_value = "milestone-abc"
 
         result = sync_engine.push()
 
         assert len(result.created) == 1
         assert result.created[0] == "beads-epic-1"
 
-        # Verify milestone was created
-        mock_linear_client.create_milestone.assert_called_once()
-        call_kwargs = mock_linear_client.create_milestone.call_args.kwargs
+        # Verify milestone was created via get_or_create
+        mock_linear_client.get_or_create_milestone.assert_called_once()
+        call_kwargs = mock_linear_client.get_or_create_milestone.call_args.kwargs
         assert call_kwargs["name"] == "Epic: User Authentication"
         assert "beads-epic-1" in call_kwargs["description"]
 
@@ -321,10 +318,8 @@ class TestEpicToMilestoneSync:
         }
         write_beads_issues(beads_store, [beads_issue])
 
-        mock_linear_client.create_milestone.return_value = make_milestone_response(
-            milestone_id="milestone-xyz",
-            name="New Epic",
-        )
+        # Mock milestone creation (uses get_or_create for idempotency)
+        mock_linear_client.get_or_create_milestone.return_value = "milestone-xyz"
 
         sync_engine.push()
 
@@ -590,12 +585,9 @@ class TestProcessingOrder:
         """Test that epics are processed before features."""
         call_order: list[str] = []
 
-        def track_milestone_create(**kwargs: Any) -> LinearMilestone:
+        def track_milestone_get_or_create(**kwargs: Any) -> str:
             call_order.append(f"milestone:{kwargs['name']}")
-            return make_milestone_response(
-                milestone_id=f"milestone-{len(call_order)}",
-                name=kwargs["name"],
-            )
+            return f"milestone-{len(call_order)}"
 
         def track_issue_create(**kwargs: Any) -> LinearIssue:
             call_order.append(f"issue:{kwargs['title']}")
@@ -605,7 +597,7 @@ class TestProcessingOrder:
                 title=kwargs["title"],
             )
 
-        mock_linear_client.create_milestone.side_effect = track_milestone_create
+        mock_linear_client.get_or_create_milestone.side_effect = track_milestone_get_or_create
         mock_linear_client.create_issue.side_effect = track_issue_create
 
         beads_issues: list[BeadsIssue] = [
@@ -687,12 +679,9 @@ class TestProcessingOrder:
         """Test complete hierarchy processing: epics → features → tasks."""
         call_order: list[tuple[str, str]] = []
 
-        def track_milestone_create(**kwargs: Any) -> LinearMilestone:
+        def track_milestone_get_or_create(**kwargs: Any) -> str:
             call_order.append(("milestone", kwargs["name"]))
-            return make_milestone_response(
-                milestone_id="milestone-1",
-                name=kwargs["name"],
-            )
+            return "milestone-1"
 
         def track_issue_create(**kwargs: Any) -> LinearIssue:
             call_order.append(("issue", kwargs["title"]))
@@ -702,7 +691,7 @@ class TestProcessingOrder:
                 title=kwargs["title"],
             )
 
-        mock_linear_client.create_milestone.side_effect = track_milestone_create
+        mock_linear_client.get_or_create_milestone.side_effect = track_milestone_get_or_create
         mock_linear_client.create_issue.side_effect = track_issue_create
 
         # Write in random order

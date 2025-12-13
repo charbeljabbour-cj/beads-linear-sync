@@ -1072,15 +1072,9 @@ class TestHierarchySyncIntegration:
         # Track API calls
         create_calls: list[tuple[str, dict[str, Any]]] = []
 
-        def track_milestone(**kwargs: Any) -> dict[str, Any]:
+        def track_milestone_get_or_create(**kwargs: Any) -> str:
             create_calls.append(("milestone", kwargs))
-            return {
-                "id": "milestone-auth-123",
-                "name": kwargs["name"],
-                "description": kwargs.get("description"),
-                "targetDate": None,
-                "sortOrder": 0.0,
-            }
+            return "milestone-auth-123"
 
         def track_issue(**kwargs: Any) -> LinearIssue:
             create_calls.append(("issue", kwargs))
@@ -1090,7 +1084,7 @@ class TestHierarchySyncIntegration:
                 title=kwargs["title"],
             )
 
-        mock_linear_client.create_milestone.side_effect = track_milestone
+        mock_linear_client.get_or_create_milestone.side_effect = track_milestone_get_or_create
         mock_linear_client.create_issue.side_effect = track_issue
 
         # Execute sync
@@ -1137,13 +1131,7 @@ class TestHierarchySyncIntegration:
         ]
         write_beads_issues(beads_store, beads_issues)
 
-        mock_linear_client.create_milestone.return_value = {
-            "id": "milestone-xyz",
-            "name": "Test Epic",
-            "description": None,
-            "targetDate": None,
-            "sortOrder": 0.0,
-        }
+        mock_linear_client.get_or_create_milestone.return_value = "milestone-xyz"
         mock_linear_client.create_issue.return_value = make_linear_response(
             linear_id="linear-feature-abc",
             identifier="TEAM-1",
@@ -1260,14 +1248,8 @@ class TestHierarchySyncIntegration:
 
         issue_id_counter = {"count": 0}
 
-        def create_milestone(**kwargs: Any) -> dict[str, Any]:
-            return {
-                "id": "milestone-main",
-                "name": kwargs["name"],
-                "description": None,
-                "targetDate": None,
-                "sortOrder": 0.0,
-            }
+        def get_or_create_milestone(**kwargs: Any) -> str:
+            return "milestone-main"
 
         def create_issue(**kwargs: Any) -> LinearIssue:
             issue_id_counter["count"] += 1
@@ -1277,7 +1259,7 @@ class TestHierarchySyncIntegration:
                 title=kwargs["title"],
             )
 
-        mock_linear_client.create_milestone.side_effect = create_milestone
+        mock_linear_client.get_or_create_milestone.side_effect = get_or_create_milestone
         mock_linear_client.create_issue.side_effect = create_issue
 
         result = sync_engine.push()
@@ -1396,7 +1378,7 @@ class TestHierarchySyncIntegration:
         write_beads_issues(beads_store, beads_issues)
 
         # Epic creation fails, feature succeeds
-        mock_linear_client.create_milestone.side_effect = Exception("Milestone creation failed")
+        mock_linear_client.get_or_create_milestone.side_effect = Exception("Milestone creation failed")
         mock_linear_client.create_issue.return_value = make_linear_response(
             linear_id="linear-feature",
             identifier="TEAM-1",
