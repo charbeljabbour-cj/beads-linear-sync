@@ -1149,3 +1149,168 @@ class TestLinearClientMilestones:
             result = client.get_or_create_milestone("New Milestone", "Description")
             assert result == "milestone-new"
             mock_create.assert_called_once_with("New Milestone", "Description")
+
+
+# ============================================================================
+# Tests for Re-creation of Deleted Issues
+# ============================================================================
+
+
+class TestRecreateDeletedIssues:
+    """Test re-creation of Linear issues that have been deleted."""
+
+    def test_recreate_preserves_parent_id(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test that re-created issues preserve parent_id hierarchy."""
+        from beads_linear_sync.linear_client import LinearAPIError
+
+        # Task depends on feature (feature is parent)
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "beads-feature-1",
+                "title": "Feature A",
+                "status": "open",
+                "issue_type": "feature",
+                "external_ref": "linear:linear-feature-abc",
+            },
+            {
+                "id": "beads-task-1",
+                "title": "Task A",
+                "status": "open",
+                "issue_type": "task",
+                "external_ref": "linear:linear-task-deleted",  # This issue was deleted
+                "dependencies": [{"depends_on_id": "beads-feature-1"}],
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        # Only fail for the deleted task, not the feature
+        def update_side_effect(**kwargs: Any) -> None:
+            if kwargs.get("issue_id") == "linear-task-deleted":
+                raise LinearAPIError("Entity not found")
+
+        mock_linear_client.update_issue.side_effect = update_side_effect
+
+        # Should re-create with parent_id
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-task-recreated",
+            identifier="TEAM-99",
+            title="Task A",
+        )
+
+        sync_engine.push()
+
+        # Verify create_issue was called with parent_id
+        call_kwargs = mock_linear_client.create_issue.call_args.kwargs
+        assert call_kwargs["parent_id"] == "linear-feature-abc"
+
+    def test_recreate_preserves_milestone_id(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test that re-created issues preserve milestone_id hierarchy."""
+        from beads_linear_sync.linear_client import LinearAPIError
+
+        # Feature depends on epic (epic provides milestone)
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "beads-epic-1",
+                "title": "Epic A",
+                "status": "open",
+                "issue_type": "epic",
+                "external_ref": "linear:milestone:milestone-xyz",
+            },
+            {
+                "id": "beads-feature-1",
+                "title": "Feature A",
+                "status": "open",
+                "issue_type": "feature",
+                "external_ref": "linear:linear-feature-deleted",  # This was deleted
+                "dependencies": [{"depends_on_id": "beads-epic-1"}],
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        # Simulate "not found" when updating deleted feature
+        mock_linear_client.update_issue.side_effect = LinearAPIError("Entity not found")
+
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-feature-recreated",
+            identifier="TEAM-88",
+            title="Feature A",
+        )
+
+        sync_engine.push()
+
+        # Verify create_issue was called with milestone_id
+        call_kwargs = mock_linear_client.create_issue.call_args.kwargs
+        assert call_kwargs["milestone_id"] == "milestone-xyz"
+
+    def test_recreate_preserves_both_parent_and_milestone(
+        self,
+        sync_engine: SyncEngine,
+        beads_store: BeadsStore,
+        mock_linear_client: MagicMock,
+    ) -> None:
+        """Test re-creation preserves both parent_id and milestone_id for tasks."""
+        from beads_linear_sync.linear_client import LinearAPIError
+
+        # Full hierarchy: epic -> feature -> task
+        # Note: task depends on both feature (for parent) and epic (for milestone)
+        # because _find_parent_milestone_id only looks at direct dependencies
+        beads_issues: list[BeadsIssue] = [
+            {
+                "id": "beads-epic-1",
+                "title": "Epic A",
+                "status": "open",
+                "issue_type": "epic",
+                "external_ref": "linear:milestone:milestone-xyz",
+            },
+            {
+                "id": "beads-feature-1",
+                "title": "Feature A",
+                "status": "open",
+                "issue_type": "feature",
+                "external_ref": "linear:linear-feature-abc",
+                "dependencies": [{"depends_on_id": "beads-epic-1"}],
+            },
+            {
+                "id": "beads-task-1",
+                "title": "Task A",
+                "status": "open",
+                "issue_type": "task",
+                "external_ref": "linear:linear-task-deleted",  # Deleted
+                # Task depends on both feature (parent) and epic (milestone)
+                "dependencies": [
+                    {"depends_on_id": "beads-feature-1"},
+                    {"depends_on_id": "beads-epic-1"},
+                ],
+            },
+        ]
+        write_beads_issues(beads_store, beads_issues)
+
+        # Only task update fails
+        def update_side_effect(**kwargs: Any) -> None:
+            if kwargs.get("issue_id") == "linear-task-deleted":
+                raise LinearAPIError("Entity not found")
+
+        mock_linear_client.update_issue.side_effect = update_side_effect
+
+        mock_linear_client.create_issue.return_value = make_linear_response(
+            linear_id="linear-task-recreated",
+            identifier="TEAM-77",
+            title="Task A",
+        )
+
+        sync_engine.push()
+
+        # Verify create_issue was called with both parent_id and milestone_id
+        call_kwargs = mock_linear_client.create_issue.call_args.kwargs
+        assert call_kwargs["parent_id"] == "linear-feature-abc"
+        assert call_kwargs["milestone_id"] == "milestone-xyz"

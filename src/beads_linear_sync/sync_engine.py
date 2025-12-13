@@ -752,9 +752,9 @@ class SyncEngine:
                 self.logger.warning(
                     f"Linear issue {linear_id} not found, re-creating for {beads_id}..."
                 )
-                # Clear external_ref and create new issue
+                # Clear external_ref and create new issue with proper hierarchy
                 issue.pop("external_ref", None)
-                self._create_linear_issue(issue, result)
+                self._create_linear_issue(issue, result, parent_id, milestone_id)
             else:
                 raise LinearSyncError(f"Failed to update Linear issue {linear_id}") from e
 
