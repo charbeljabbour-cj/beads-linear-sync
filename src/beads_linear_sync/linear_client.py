@@ -56,12 +56,16 @@ class LinearMilestone(TypedDict):
 
 
 class MilestoneCreateInput(TypedDict):
-    """Input for creating a Linear milestone."""
+    """Input for creating a Linear milestone.
+
+    Note: projectId is required but added dynamically before API call.
+    teamIds is NOT a valid field for milestone creation.
+    """
 
     name: str
-    teamIds: list[str]
     description: NotRequired[str]
     targetDate: NotRequired[str]
+    projectId: NotRequired[str]
 
 
 class MilestoneUpdateInput(TypedDict):
@@ -909,12 +913,12 @@ class LinearClient:
         if not self.project_id:
             raise ConfigurationError("project_id is required to create milestones")
 
-        team_id = self.get_team_id()
         self.logger.debug(f"Creating milestone '{name}' in project {self.project_id}")
 
+        # Build input with required fields only (no teamIds)
         input_data: MilestoneCreateInput = {
             "name": name,
-            "teamIds": [team_id],
+            "projectId": self.project_id,
         }
 
         if description:
@@ -924,8 +928,8 @@ class LinearClient:
             input_data["targetDate"] = target_date
 
         mutation = """
-        mutation ProjectMilestoneCreate($projectId: String!, $input: ProjectMilestoneCreateInput!) {
-            projectMilestoneCreate(projectId: $projectId, input: $input) {
+        mutation ProjectMilestoneCreate($input: ProjectMilestoneCreateInput!) {
+            projectMilestoneCreate(input: $input) {
                 projectMilestone {
                     id
                     name
@@ -937,7 +941,7 @@ class LinearClient:
         }
         """
 
-        data = self._graphql(mutation, {"projectId": self.project_id, "input": input_data})
+        data = self._graphql(mutation, {"input": input_data})
         milestone_data = data.get("projectMilestoneCreate", {}).get("projectMilestone")
 
         if not milestone_data:

@@ -966,13 +966,13 @@ class TestLinearClientMilestones:
             assert result["id"] == "milestone-123"
             assert result["name"] == "Test Milestone"
 
-            # Verify GraphQL call
+            # Verify GraphQL call - projectId is inside the input object
             call_args = mock_graphql.call_args
             variables = call_args[0][1]
-            assert variables["projectId"] == "project-456"
+            assert variables["input"]["projectId"] == "project-456"
             assert variables["input"]["name"] == "Test Milestone"
             assert variables["input"]["description"] == "Test description"
-            assert variables["input"]["teamIds"] == ["team-123"]
+            # Note: teamIds is not a valid field for milestone creation
 
     def test_update_milestone_builds_correct_input(self) -> None:
         """Test update_milestone builds correct GraphQL input."""
