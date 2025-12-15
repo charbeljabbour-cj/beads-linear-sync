@@ -1,4 +1,4 @@
-"""Sync state management for Beads to Linear synchronization.
+"""Sync state management for Beads to Azure DevOps synchronization.
 
 This module provides minimal sync state tracking. Beads is the single source
 of truth for all issue data and mappings (via external_ref). The sync state
@@ -9,27 +9,27 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from .exceptions import LinearSyncError
+from .exceptions import AzureDevOpsSyncError
 from .logger import get_logger
 
 
 class SyncState:
-    """Manages sync state persistence for Beads-Linear synchronization.
+    """Manages sync state persistence for Beads-Azure DevOps synchronization.
 
     This is a minimal state tracker. Beads issues are the source of truth:
     - Issue content lives in Beads
-    - Linear mappings are stored in Beads external_ref field
+    - Azure DevOps mappings are stored in Beads external_ref field
     - This class only tracks the last sync timestamp for optimization
 
     Tracks:
     - last_sync_timestamp: ISO timestamp of last successful sync
     """
 
-    def __init__(self, state_file: Path | str = ".beads/linear_sync_state.json") -> None:
+    def __init__(self, state_file: Path | str = ".beads/azdo_sync_state.json") -> None:
         """Initialize SyncState.
 
         Args:
-            state_file: Path to the state file (default: .beads/linear_sync_state.json)
+            state_file: Path to the state file (default: .beads/azdo_sync_state.json)
         """
         self.state_file = Path(state_file)
         self.last_sync_timestamp: str | None = None
@@ -91,7 +91,7 @@ class SyncState:
             if temp_file.exists():
                 temp_file.unlink()
             self.logger.error(f"Failed to save state file: {e}")
-            raise LinearSyncError(f"Failed to save state file: {self.state_file}") from e
+            raise AzureDevOpsSyncError(f"Failed to save state file: {self.state_file}") from e
 
     def get_last_sync(self) -> datetime | None:
         """Get the last sync timestamp.

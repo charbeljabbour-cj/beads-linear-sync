@@ -1,38 +1,38 @@
-"""Pull command: One-way sync from Linear to Beads.
+"""Pull command: One-way sync from Azure DevOps to Beads.
 
-This command pulls changes from Linear to local Beads:
-- Fetches Linear issues updated since last sync
-- Updates corresponding Beads issues when Linear is newer
+This command pulls changes from Azure DevOps to local Beads:
+- Fetches Azure DevOps work items updated since last sync
+- Updates corresponding Beads issues when Azure DevOps is newer
 - Uses timestamp-based conflict resolution (last writer wins)
 """
 
 from argparse import ArgumentParser, Namespace
 
-from beads_azdo_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
-from beads_azdo_sync.linear_client import LinearAPIError
+from beads_azdo_sync.azure_devops_client import AzureDevOpsAPIError
+from beads_azdo_sync.exceptions import AzureDevOpsSyncError, BeadsError, ConfigurationError
 
 from .base import BaseCommand, add_common_arguments
 
 
 class PullCommand(BaseCommand):
-    """Pull Linear issues to Beads."""
+    """Pull Azure DevOps work items to Beads."""
 
     name = "pull"
-    help = "Pull Linear issues to Beads (one-way sync)"
-    description = """Pull changes from Linear to local Beads (one-way sync).
+    help = "Pull Azure DevOps work items to Beads (one-way sync)"
+    description = """Pull changes from Azure DevOps to local Beads (one-way sync).
 
-Fetches Linear issues updated since the last sync and updates the
-corresponding Beads issues when Linear is newer. Uses timestamp-based
+Fetches Azure DevOps work items updated since the last sync and updates the
+corresponding Beads issues when Azure DevOps is newer. Uses timestamp-based
 conflict resolution (last writer wins)."""
     epilog = """Examples:
-  # Pull all changes from Linear
-  beads-linear-sync pull
+  # Pull all changes from Azure DevOps
+  beads-azdo-sync pull
 
   # Preview what would be pulled
-  beads-linear-sync pull --dry-run
+  beads-azdo-sync pull --dry-run
 
   # Pull with verbose logging
-  beads-linear-sync pull --verbose"""
+  beads-azdo-sync pull --verbose"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         """Add pull-specific arguments."""
@@ -51,13 +51,13 @@ conflict resolution (last writer wins)."""
         self.setup_logging(ctx.verbose)
 
         try:
-            self.print_header("Linear -> Beads Pull", ctx)
+            self.print_header("Azure DevOps -> Beads Pull", ctx)
 
             # Create sync engine
             sync_engine = self.create_sync_engine(ctx)
 
             # Execute pull
-            self.logger.info("\nStarting pull sync (Linear -> Beads)...")
+            self.logger.info("\nStarting pull sync (Azure DevOps -> Beads)...")
             result = sync_engine.pull()
             self.logger.info(f"\nSync complete: {result.summary()}")
 
@@ -79,10 +79,10 @@ conflict resolution (last writer wins)."""
         except BeadsError as e:
             self.logger.error(f"Beads error: {e}")
             return 1
-        except LinearAPIError as e:
-            self.logger.error(f"Linear API error: {e}")
+        except AzureDevOpsAPIError as e:
+            self.logger.error(f"Azure DevOps API error: {e}")
             return 1
-        except LinearSyncError as e:
+        except AzureDevOpsSyncError as e:
             self.logger.error(f"Sync error: {e}")
             return 1
         except Exception as e:

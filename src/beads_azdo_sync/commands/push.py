@@ -1,41 +1,41 @@
-"""Push command: One-way sync from Beads to Linear.
+"""Push command: One-way sync from Beads to Azure DevOps.
 
-This command pushes local Beads issues to Linear:
-- Creates new Linear issues for unmapped Beads issues
-- Updates existing Linear issues when Beads content changes
+This command pushes local Beads issues to Azure DevOps:
+- Creates new Azure DevOps work items for unmapped Beads issues
+- Updates existing Azure DevOps work items when Beads content changes
 - Writes external_ref back to Beads after successful sync
 """
 
 from argparse import ArgumentParser, Namespace
 
-from beads_azdo_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
-from beads_azdo_sync.linear_client import LinearAPIError
+from beads_azdo_sync.azure_devops_client import AzureDevOpsAPIError
+from beads_azdo_sync.exceptions import AzureDevOpsSyncError, BeadsError, ConfigurationError
 
 from .base import BaseCommand, add_common_arguments
 
 
 class PushCommand(BaseCommand):
-    """Push Beads issues to Linear."""
+    """Push Beads issues to Azure DevOps."""
 
     name = "push"
-    help = "Push Beads issues to Linear (one-way sync)"
-    description = """Push local Beads issues to Linear (one-way sync).
+    help = "Push Beads issues to Azure DevOps (one-way sync)"
+    description = """Push local Beads issues to Azure DevOps (one-way sync).
 
-Creates new Linear issues for unmapped Beads issues and updates
-existing Linear issues when Beads content changes. The Linear
-issue ID is written back to Beads via the external_ref field."""
+Creates new Azure DevOps work items for unmapped Beads issues and updates
+existing Azure DevOps work items when Beads content changes. The Azure DevOps
+work item ID is written back to Beads via the external_ref field."""
     epilog = """Examples:
-  # Push all Beads issues to Linear
-  beads-linear-sync push
+  # Push all Beads issues to Azure DevOps
+  beads-azdo-sync push
 
   # Preview what would be pushed
-  beads-linear-sync push --dry-run
+  beads-azdo-sync push --dry-run
 
   # Push with verbose logging
-  beads-linear-sync push --verbose
+  beads-azdo-sync push --verbose
 
   # Push from custom Beads file
-  beads-linear-sync push --beads-jsonl /path/to/issues.jsonl"""
+  beads-azdo-sync push --beads-jsonl /path/to/issues.jsonl"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         """Add push-specific arguments."""
@@ -54,13 +54,13 @@ issue ID is written back to Beads via the external_ref field."""
         self.setup_logging(ctx.verbose)
 
         try:
-            self.print_header("Beads -> Linear Push", ctx)
+            self.print_header("Beads -> Azure DevOps Push", ctx)
 
             # Create sync engine
             sync_engine = self.create_sync_engine(ctx)
 
             # Execute push
-            self.logger.info("\nStarting push sync (Beads -> Linear)...")
+            self.logger.info("\nStarting push sync (Beads -> Azure DevOps)...")
             result = sync_engine.push()
             self.logger.info(f"\nSync complete: {result.summary()}")
 
@@ -82,10 +82,10 @@ issue ID is written back to Beads via the external_ref field."""
         except BeadsError as e:
             self.logger.error(f"Beads error: {e}")
             return 1
-        except LinearAPIError as e:
-            self.logger.error(f"Linear API error: {e}")
+        except AzureDevOpsAPIError as e:
+            self.logger.error(f"Azure DevOps API error: {e}")
             return 1
-        except LinearSyncError as e:
+        except AzureDevOpsSyncError as e:
             self.logger.error(f"Sync error: {e}")
             return 1
         except Exception as e:

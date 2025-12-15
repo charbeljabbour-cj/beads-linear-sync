@@ -1,41 +1,41 @@
-"""Sync command: Two-way sync between Beads and Linear.
+"""Sync command: Two-way sync between Beads and Azure DevOps.
 
 This command performs a full bidirectional sync:
-1. Pull changes from Linear to Beads (Linear → Beads)
-2. Push changes from Beads to Linear (Beads → Linear)
+1. Pull changes from Azure DevOps to Beads (Azure DevOps → Beads)
+2. Push changes from Beads to Azure DevOps (Beads → Azure DevOps)
 
 Uses timestamp-based conflict resolution (last writer wins).
 """
 
 from argparse import ArgumentParser, Namespace
 
-from beads_azdo_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
-from beads_azdo_sync.linear_client import LinearAPIError
+from beads_azdo_sync.azure_devops_client import AzureDevOpsAPIError
+from beads_azdo_sync.exceptions import AzureDevOpsSyncError, BeadsError, ConfigurationError
 
 from .base import BaseCommand, add_common_arguments
 
 
 class SyncCommand(BaseCommand):
-    """Two-way sync between Beads and Linear."""
+    """Two-way sync between Beads and Azure DevOps."""
 
     name = "sync"
-    help = "Two-way sync between Beads and Linear (pull then push)"
-    description = """Two-way bidirectional sync between Beads and Linear.
+    help = "Two-way sync between Beads and Azure DevOps (pull then push)"
+    description = """Two-way bidirectional sync between Beads and Azure DevOps.
 
 Performs a full sync in two phases:
-  1. Pull: Fetch changes from Linear to Beads
-  2. Push: Push changes from Beads to Linear
+  1. Pull: Fetch changes from Azure DevOps to Beads
+  2. Push: Push changes from Beads to Azure DevOps
 
 Uses timestamp-based conflict resolution (last writer wins)."""
     epilog = """Examples:
   # Full two-way sync
-  beads-linear-sync sync
+  beads-azdo-sync sync
 
   # Preview what would be synced
-  beads-linear-sync sync --dry-run
+  beads-azdo-sync sync --dry-run
 
   # Sync with verbose logging
-  beads-linear-sync sync --verbose"""
+  beads-azdo-sync sync --verbose"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         """Add sync-specific arguments."""
@@ -54,13 +54,13 @@ Uses timestamp-based conflict resolution (last writer wins)."""
         self.setup_logging(ctx.verbose)
 
         try:
-            self.print_header("Beads <-> Linear Sync", ctx)
+            self.print_header("Beads <-> Azure DevOps Sync", ctx)
 
             # Create sync engine
             sync_engine = self.create_sync_engine(ctx)
 
-            # Phase 1: Pull from Linear
-            self.logger.info("\n[1/2] Pulling changes from Linear...")
+            # Phase 1: Pull from Azure DevOps
+            self.logger.info("\n[1/2] Pulling changes from Azure DevOps...")
             pull_result = sync_engine.pull()
             self.logger.info(f"Pull complete: {pull_result.summary()}")
 
@@ -70,8 +70,8 @@ Uses timestamp-based conflict resolution (last writer wins)."""
                 for beads_id, error in pull_result.failed:
                     self.logger.warning(f"  - {beads_id}: {error}")
 
-            # Phase 2: Push to Linear
-            self.logger.info("\n[2/2] Pushing changes to Linear...")
+            # Phase 2: Push to Azure DevOps
+            self.logger.info("\n[2/2] Pushing changes to Azure DevOps...")
             push_result = sync_engine.push()
             self.logger.info(f"Push complete: {push_result.summary()}")
 
@@ -103,10 +103,10 @@ Uses timestamp-based conflict resolution (last writer wins)."""
         except BeadsError as e:
             self.logger.error(f"Beads error: {e}")
             return 1
-        except LinearAPIError as e:
-            self.logger.error(f"Linear API error: {e}")
+        except AzureDevOpsAPIError as e:
+            self.logger.error(f"Azure DevOps API error: {e}")
             return 1
-        except LinearSyncError as e:
+        except AzureDevOpsSyncError as e:
             self.logger.error(f"Sync error: {e}")
             return 1
         except Exception as e:
