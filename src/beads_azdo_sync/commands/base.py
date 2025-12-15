@@ -1,4 +1,4 @@
-"""Base command class for beads-linear-sync CLI commands.
+"""Base command class for beads-azdo-sync CLI commands.
 
 This module provides the abstract base class and shared utilities
 for all CLI subcommands.
@@ -27,7 +27,7 @@ class CommandContext:
     """
 
     beads_jsonl: Path | None = None
-    state_file: Path = Path(".beads/linear_sync_state.json")
+    state_file: Path = Path(".beads/azdo_sync_state.json")
     dry_run: bool = False
     verbose: bool = False
     force: bool = False
@@ -88,7 +88,7 @@ class BaseCommand(ABC):
         """
         return CommandContext(
             beads_jsonl=getattr(args, "beads_jsonl", None),
-            state_file=getattr(args, "state_file", Path(".beads/linear_sync_state.json")),
+            state_file=getattr(args, "state_file", Path(".beads/azdo_sync_state.json")),
             dry_run=getattr(args, "dry_run", False),
             verbose=getattr(args, "verbose", False),
             force=getattr(args, "force", False),
@@ -190,10 +190,10 @@ def add_common_arguments(parser: ArgumentParser) -> None:
     parser.add_argument(
         "--state-file",
         type=Path,
-        default=Path(".beads/linear_sync_state.json"),
+        default=Path(".beads/azdo_sync_state.json"),
         help=(
             "Path to sync state file that tracks last sync timestamps and hashes "
-            "(default: .beads/linear_sync_state.json)"
+            "(default: .beads/azdo_sync_state.json)"
         ),
     )
 
