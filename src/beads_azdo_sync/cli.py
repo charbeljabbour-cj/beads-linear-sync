@@ -1,8 +1,8 @@
-"""CLI entry point for beads-linear-sync.
+"""CLI entry point for beads-azdo-sync.
 
 This module provides the main CLI dispatcher with subcommand support:
-- push: One-way sync from Beads to Linear
-- pull: One-way sync from Linear to Beads
+- push: One-way sync from Beads to Azure DevOps
+- pull: One-way sync from Azure DevOps to Beads
 - sync: Two-way sync (pull then push)
 - status: Show sync status and statistics
 
@@ -32,32 +32,32 @@ def create_parser() -> argparse.ArgumentParser:
         Configured ArgumentParser instance.
     """
     parser = argparse.ArgumentParser(
-        prog="beads-linear-sync",
-        description="Sync Beads issues with Linear project tracker",
+        prog="beads-azdo-sync",
+        description="Sync Beads issues with Azure DevOps project tracker",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Push Beads issues to Linear
-  beads-linear-sync push
+  # Push Beads issues to Azure DevOps
+  beads-azdo-sync push
 
-  # Pull Linear issues to Beads
-  beads-linear-sync pull
+  # Pull Azure DevOps issues to Beads
+  beads-azdo-sync pull
 
   # Two-way sync (pull then push)
-  beads-linear-sync sync
+  beads-azdo-sync sync
 
   # Check sync status
-  beads-linear-sync status
+  beads-azdo-sync status
 
   # Dry-run to see what would be synced
-  beads-linear-sync push --dry-run
+  beads-azdo-sync push --dry-run
 
   # Custom paths
-  beads-linear-sync push --beads-jsonl .beads/issues.jsonl
+  beads-azdo-sync push --beads-jsonl .beads/issues.jsonl
 
 Legacy mode (deprecated):
-  beads-linear-sync --mode push
-  beads-linear-sync --mode pull-push
+  beads-azdo-sync --mode push
+  beads-azdo-sync --mode pull-push
         """,
     )
 
@@ -119,7 +119,7 @@ def handle_legacy_mode(args: argparse.Namespace) -> int:
 
     warnings.warn(
         "The --mode flag is deprecated. Use subcommands instead: "
-        "'beads-linear-sync push' or 'beads-linear-sync sync'",
+        "'beads-azdo-sync push' or 'beads-azdo-sync sync'",
         DeprecationWarning,
         stacklevel=2,
     )
@@ -139,7 +139,7 @@ def handle_legacy_mode(args: argparse.Namespace) -> int:
     # Extract common arguments that might be present
     legacy_args = argparse.Namespace()
     legacy_args.beads_jsonl = getattr(args, "beads_jsonl", None)
-    legacy_args.state_file = getattr(args, "state_file", Path(".beads/linear_sync_state.json"))
+    legacy_args.state_file = getattr(args, "state_file", Path(".beads/azdo_sync_state.json"))
     legacy_args.dry_run = getattr(args, "dry_run", False)
     legacy_args.verbose = getattr(args, "verbose", False)
 
@@ -190,7 +190,7 @@ def main() -> int:
             # Add legacy arguments to parser temporarily
             parser.add_argument("--beads-jsonl", type=Path, default=None)
             parser.add_argument(
-                "--state-file", type=Path, default=Path(".beads/linear_sync_state.json")
+                "--state-file", type=Path, default=Path(".beads/azdo_sync_state.json")
             )
             parser.add_argument("--dry-run", action="store_true")
             parser.add_argument("-v", "--verbose", action="store_true")
