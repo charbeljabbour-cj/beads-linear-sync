@@ -1,4 +1,4 @@
-"""Custom exceptions for beads-linear-sync.
+"""Custom exceptions for beads-azdo-sync.
 
 This module defines custom exception classes for the package,
 providing better error handling and categorization of failures.
@@ -48,6 +48,23 @@ class LinearSyncError(SyncError):
     - Sync conflict resolution issues
 
     Note: This is separate from LinearAPIError which handles
+    direct API communication failures.
+
+    DEPRECATED: Use AzureDevOpsSyncError instead.
+    """
+
+    pass
+
+
+class AzureDevOpsSyncError(SyncError):
+    """Exception raised for Azure DevOps synchronization errors.
+
+    This includes errors during the sync process such as:
+    - State management failures
+    - Mapping errors between Beads and Azure DevOps
+    - Sync conflict resolution issues
+
+    Note: This is separate from AzureDevOpsAPIError which handles
     direct API communication failures.
     """
 

@@ -4,6 +4,7 @@ This command displays:
 - Last sync timestamp
 - Number of linked/unlinked issues
 - Pending changes summary
+- Azure DevOps connection info
 """
 
 from argparse import ArgumentParser, Namespace
@@ -11,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beads_azdo_sync.beads_store import BeadsIssue, BeadsStore
+from beads_azdo_sync.config import get_config
 from beads_azdo_sync.exceptions import BeadsError, ConfigurationError
 from beads_azdo_sync.sync_state import SyncState
 
@@ -25,17 +27,18 @@ class StatusCommand(BaseCommand):
     description = """Display sync status and statistics.
 
 Shows:
+  - Azure DevOps connection status
   - Last sync timestamp
-  - Total issues, linked to Linear, and unlinked
+  - Total issues, linked to Azure DevOps, and unlinked
   - Issues with pending changes
 
 Use --verbose to see detailed issue lists."""
     epilog = """Examples:
   # Show sync status
-  beads-linear-sync status
+  beads-azdo-sync status
 
   # Show detailed status with issue lists
-  beads-linear-sync status --verbose"""
+  beads-azdo-sync status --verbose"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         """Add status-specific arguments."""
@@ -52,10 +55,10 @@ Use --verbose to see detailed issue lists."""
         parser.add_argument(
             "--state-file",
             type=Path,
-            default=Path(".beads/linear_sync_state.json"),
+            default=Path(".beads/azdo_sync_state.json"),
             help=(
                 "Path to sync state file that tracks last sync timestamps and hashes "
-                "(default: .beads/linear_sync_state.json)"
+                "(default: .beads/azdo_sync_state.json)"
             ),
         )
 
@@ -90,13 +93,16 @@ Use --verbose to see detailed issue lists."""
             sync_state = SyncState(state_file)
             sync_state.load()
 
+            # Load config for Azure DevOps info
+            config = get_config()
+
             # Calculate statistics
             total_issues = len(issues)
             linked_issues = 0
             unlinked_issues = 0
             pending_changes = 0
 
-            linked_list: list[tuple[str, str, str]] = []  # (beads_id, title, linear_ref)
+            linked_list: list[tuple[str, str, str]] = []  # (beads_id, title, ado_ref)
             unlinked_list: list[tuple[str, str]] = []  # (beads_id, title)
             changed_list: list[tuple[str, str]] = []  # (beads_id, title)
 
@@ -108,10 +114,10 @@ Use --verbose to see detailed issue lists."""
                 title = issue.get("title", "Untitled")
                 external_ref = issue.get("external_ref")
 
-                if external_ref and external_ref.startswith("linear:"):
+                if external_ref and external_ref.startswith("azdo:"):
                     linked_issues += 1
-                    linear_id = external_ref[7:]
-                    linked_list.append((beads_id, title, linear_id))
+                    ado_id = external_ref[5:]
+                    linked_list.append((beads_id, title, ado_id))
 
                     # Check if issue has pending changes (updated after last sync)
                     if self._has_pending_changes(issue, last_sync):
@@ -129,12 +135,21 @@ Use --verbose to see detailed issue lists."""
             else:
                 last_sync_str = "Never"
 
+            # Get Azure DevOps connection info
+            ado_org = config.get_azure_devops_org() or "(not configured)"
+            ado_project = config.get_azure_devops_project() or "(not configured)"
+            ado_pat_configured = "Yes" if config.get_azure_devops_pat() else "No"
+
             # Print status
-            print("\nBeads <-> Linear Sync Status")
+            print("\nBeads <-> Azure DevOps Sync Status")
             print("=" * 50)
+            print(f"Organization:      {ado_org}")
+            print(f"Project:           {ado_project}")
+            print(f"PAT configured:    {ado_pat_configured}")
+            print("-" * 50)
             print(f"Last sync:         {last_sync_str}")
             print(f"Total issues:      {total_issues}")
-            print(f"Linked to Linear:  {linked_issues}")
+            print(f"Linked to ADO:     {linked_issues}")
             print(f"Not linked:        {unlinked_issues}")
             print(f"Pending changes:   {pending_changes}")
             print("=" * 50)
@@ -153,18 +168,18 @@ Use --verbose to see detailed issue lists."""
 
                 if linked_list and not unlinked_list and not changed_list:
                     print(f"\nLinked issues ({len(linked_list)}):")
-                    for beads_id, title, linear_id in linked_list[:10]:
-                        print(f"  - {beads_id}: {title} -> {linear_id}")
+                    for beads_id, title, ado_id in linked_list[:10]:
+                        print(f"  - {beads_id}: {title} -> ADO #{ado_id}")
                     if len(linked_list) > 10:
                         print(f"  ... and {len(linked_list) - 10} more")
 
             # Summary message
             if unlinked_issues > 0:
-                print(f"\nRun 'beads-linear-sync push' to sync {unlinked_issues} unlinked issues")
+                print(f"\nRun 'beads-azdo-sync push' to sync {unlinked_issues} unlinked issues")
             elif pending_changes > 0:
-                print(f"\nRun 'beads-linear-sync push' to sync {pending_changes} pending changes")
+                print(f"\nRun 'beads-azdo-sync push' to sync {pending_changes} pending changes")
             else:
-                print("\nAll issues are synced with Linear")
+                print("\nAll issues are synced with Azure DevOps")
 
             return 0
 

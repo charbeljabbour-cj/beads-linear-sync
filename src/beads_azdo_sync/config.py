@@ -1,16 +1,15 @@
-"""Hierarchical configuration system for beads-linear-sync.
+"""Hierarchical configuration system for beads-azdo-sync.
 
 Configuration is loaded from multiple sources with the following priority
 (highest to lowest):
 1. Environment variables
-2. Project config (.beads/linear_sync.toml)
-3. Global config (~/.config/beads-linear-sync/config.toml)
+2. Project config (.beads/azdo_sync.toml)
+3. Global config (~/.config/beads-azdo-sync/config.toml)
 
 Supported configuration keys:
-- linear_api_key: Linear API key for authentication
-- linear_team_id: Linear team UUID
-- linear_team_key: Linear team key (e.g., "ENG")
-- linear_project_id: Linear project UUID (optional)
+- azure_devops_pat: Azure DevOps Personal Access Token
+- azure_devops_org: Azure DevOps organization name
+- azure_devops_project: Azure DevOps project name
 - sync_mode: Default sync mode ("push" or "sync")
 - dry_run: Default dry-run setting (true/false)
 """
@@ -28,9 +27,9 @@ from .logger import get_logger
 logger = get_logger(__name__)
 
 # Default paths
-DEFAULT_GLOBAL_CONFIG_DIR = Path.home() / ".config" / "beads-linear-sync"
+DEFAULT_GLOBAL_CONFIG_DIR = Path.home() / ".config" / "beads-azdo-sync"
 DEFAULT_GLOBAL_CONFIG_FILE = DEFAULT_GLOBAL_CONFIG_DIR / "config.toml"
-DEFAULT_PROJECT_CONFIG_FILE = ".beads/linear_sync.toml"
+DEFAULT_PROJECT_CONFIG_FILE = ".beads/azdo_sync.toml"
 
 # Environment variable mappings (env var -> config key)
 ENV_VAR_MAPPING: dict[str, str] = {

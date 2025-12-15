@@ -1,16 +1,16 @@
-"""Sync engine for Beads to Linear synchronization.
+"""Sync engine for Beads to Azure DevOps synchronization.
 
 Beads is the single source of truth:
 - Issue content lives in Beads
-- Linear mappings stored in Beads external_ref field
+- Azure DevOps mappings stored in Beads external_ref field
 - Sync state only tracks last_sync_timestamp for optimization
 
-Push: Beads → Linear
-- Issues without external_ref: create in Linear
-- Issues with external_ref updated after last_sync: update in Linear
+Push: Beads → Azure DevOps
+- Issues without external_ref: create in Azure DevOps
+- Issues with external_ref updated after last_sync: update in Azure DevOps
 
-Pull: Linear → Beads
-- Fetch Linear issues updated since last_sync
+Pull: Azure DevOps → Beads
+- Fetch Azure DevOps work items updated since last_sync
 - Use conflict resolution (last writer wins) to update Beads
 """
 
@@ -18,12 +18,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .azure_devops_client import AzureDevOpsAPIError, AzureDevOpsClient, AzureDevOpsWorkItem
 from .beads_store import BeadsIssue, BeadsStore
 from .conflict_resolver import resolve_conflict
-from .exceptions import LinearSyncError
-from .linear_client import LinearAPIError, LinearClient, LinearIssue
+from .exceptions import AzureDevOpsSyncError
 from .logger import get_logger
-from .status_mapping import beads_status_to_linear_state_with_fallback, linear_state_to_beads_status
+from .status_mapping import (
+    ado_priority_to_beads,
+    ado_state_to_beads_status,
+    ado_type_to_beads_type,
+    beads_priority_to_ado,
+    beads_status_to_ado_state,
+    beads_type_to_ado_type,
+    detect_process_template,
+    get_available_work_item_types,
+)
 from .sync_state import SyncState
 
 
@@ -61,27 +70,18 @@ class SyncResult:
 
 
 class SyncEngine:
-    """Engine for syncing Beads issues to Linear.
+    """Engine for syncing Beads issues to Azure DevOps.
 
     Beads is the single source of truth. This engine:
     - Reads issue data from Beads
-    - Uses external_ref for Linear mappings
+    - Uses external_ref for Azure DevOps mappings
     - Uses updated_at for change detection
     """
-
-    # Mapping of Beads issue_type to Linear label colors
-    ISSUE_TYPE_COLORS: dict[str, str] = {
-        "bug": "#EF4444",      # Red
-        "feature": "#10B981",  # Green
-        "task": "#3B82F6",     # Blue
-        "epic": "#8B5CF6",     # Purple
-        "chore": "#6B7280",    # Gray
-    }
 
     def __init__(
         self,
         beads_store: BeadsStore,
-        linear_client: LinearClient,
+        azdo_client: AzureDevOpsClient,
         sync_state: SyncState,
         dry_run: bool = False,
         force: bool = False,
@@ -90,70 +90,66 @@ class SyncEngine:
 
         Args:
             beads_store: BeadsStore instance for reading/writing Beads issues
-            linear_client: LinearClient instance for Linear API calls
+            azdo_client: AzureDevOpsClient instance for Azure DevOps API calls
             sync_state: SyncState instance for tracking sync timestamp
             dry_run: If True, don't make any actual changes
             force: If True, sync all issues regardless of updated_at
         """
         self.beads_store = beads_store
-        self.linear_client = linear_client
+        self.azdo_client = azdo_client
         self.sync_state = sync_state
         self.dry_run = dry_run
         self.force = force
         self.logger = get_logger(f"{__name__}.SyncEngine")
 
-        # Cache workflow states on first use
-        self._workflow_states: dict[str, str] | None = None
+        # Cache workflow states per work item type: {type: {state_name: category}}
+        self._workflow_states_cache: dict[str, dict[str, str]] = {}
 
-        # Cache labels (name -> id) on first use
-        self._label_cache: dict[str, str] | None = None
+        # Cache available work item types
+        self._available_types: list[str] | None = None
 
-        # Cache milestones (beads_id -> milestone_id) for epic resolution
-        self._milestone_cache: dict[str, str] = {}
+        # Cache process template name
+        self._process_name: str | None = None
 
-    def _get_label_id(self, issue_type: str) -> str | None:
-        """Get or create label ID for an issue type."""
-        if not issue_type:
-            return None
-
-        issue_type_lower = issue_type.lower()
-        if issue_type_lower not in self.ISSUE_TYPE_COLORS:
-            self.logger.debug(f"Unknown issue type '{issue_type}', skipping label")
-            return None
-
-        if self._label_cache is None:
-            self._label_cache = {}
-            labels = self.linear_client.get_labels()
-            for label in labels:
-                self._label_cache[label["name"].lower()] = label["id"]
-            self.logger.debug(f"Loaded {len(self._label_cache)} labels into cache")
-
-        if issue_type_lower in self._label_cache:
-            return self._label_cache[issue_type_lower]
-
-        color = self.ISSUE_TYPE_COLORS[issue_type_lower]
-        label_id = self.linear_client.get_or_create_label(issue_type_lower, color)
-        self._label_cache[issue_type_lower] = label_id
-        return label_id
+        # Cache parent work item IDs (beads_id -> azdo_work_item_id) for hierarchy
+        self._parent_cache: dict[str, int] = {}
 
     @property
-    def workflow_states(self) -> dict[str, str]:
-        """Get cached workflow states from Linear."""
-        if self._workflow_states is None:
-            self.logger.debug("Fetching Linear workflow states")
-            self._workflow_states = self.linear_client.get_workflow_states()
-            self.logger.info(f"Loaded {len(self._workflow_states)} workflow states")
-        return self._workflow_states
+    def process_name(self) -> str:
+        """Get cached process template name."""
+        if self._process_name is None:
+            self.logger.debug("Detecting Azure DevOps process template")
+            self._process_name = detect_process_template(self.azdo_client)
+            self.logger.info(f"Detected process template: {self._process_name}")
+        return self._process_name
+
+    @property
+    def available_types(self) -> list[str]:
+        """Get cached available work item types."""
+        if self._available_types is None:
+            self.logger.debug("Fetching available work item types")
+            self._available_types = get_available_work_item_types(self.azdo_client)
+            self.logger.info(f"Available work item types: {', '.join(self._available_types)}")
+        return self._available_types
+
+    def _get_workflow_states(self, work_item_type: str) -> dict[str, str]:
+        """Get cached workflow states for a work item type."""
+        if work_item_type not in self._workflow_states_cache:
+            self.logger.debug(f"Fetching workflow states for {work_item_type}")
+            states = self.azdo_client.get_workflow_states(work_item_type)
+            self._workflow_states_cache[work_item_type] = states
+            self.logger.debug(f"Loaded {len(states)} states for {work_item_type}")
+        return self._workflow_states_cache[work_item_type]
 
     def push(self) -> SyncResult:
-        """Push Beads issues to Linear.
+        """Push Beads issues to Azure DevOps.
 
         For each Beads issue:
-        - No external_ref: create in Linear
-        - Has external_ref and updated after last_sync (or --force): update in Linear
+        - No external_ref: create in Azure DevOps
+        - Has external_ref and updated after last_sync (or --force): update in Azure DevOps
         - Has external_ref and not updated: skip
 
-        Epics are processed first so their Linear IDs are available
+        Epics are processed first so their Azure DevOps IDs are available
         when processing child issues.
 
         Returns:
@@ -170,7 +166,7 @@ class SyncEngine:
         if self.force:
             self.logger.info("Force mode enabled - syncing all issues")
 
-        # Build lookup map for epic parent resolution
+        # Build lookup map for parent resolution
         beads_id_to_issue: dict[str, BeadsIssue] = {
             issue.get("id", ""): issue for issue in beads_issues if issue.get("id")
         }
@@ -189,7 +185,7 @@ class SyncEngine:
             f"{len(features)} features, {len(tasks)} tasks/bugs/chores"
         )
 
-        # Phase 1: Process epics as milestones
+        # Phase 1: Process epics
         for issue in epics:
             beads_id = issue.get("id")
             if not beads_id:
@@ -197,12 +193,12 @@ class SyncEngine:
                 continue
 
             try:
-                self._sync_epic_to_milestone(issue, result, last_sync)
+                self._sync_issue(issue, result, last_sync, beads_id_to_issue)
             except Exception as e:
                 self.logger.error(f"Failed to sync epic {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
 
-        # Phase 2: Process features (linked to milestones, may have parent issue)
+        # Phase 2: Process features (may have epic parent)
         for issue in features:
             beads_id = issue.get("id")
             if not beads_id:
@@ -210,16 +206,12 @@ class SyncEngine:
                 continue
 
             try:
-                # Find milestone from epic dependency
-                milestone_id = self._find_parent_milestone_id(issue, beads_id_to_issue)
-                # Features can be sub-issues of other features
-                parent_linear_id = self._find_parent_issue(issue, beads_id_to_issue)
-                self._sync_issue(issue, result, last_sync, parent_linear_id, milestone_id)
+                self._sync_issue(issue, result, last_sync, beads_id_to_issue)
             except Exception as e:
                 self.logger.error(f"Failed to sync feature {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
 
-        # Phase 3: Process tasks/bugs/chores (as sub-issues)
+        # Phase 3: Process tasks/bugs/chores (as children)
         for issue in tasks:
             beads_id = issue.get("id")
             if not beads_id:
@@ -227,11 +219,7 @@ class SyncEngine:
                 continue
 
             try:
-                # Find milestone from epic dependency (may be indirect through feature)
-                milestone_id = self._find_parent_milestone_id(issue, beads_id_to_issue)
-                # Find parent Linear issue ID (can be feature, task, bug, or chore)
-                parent_linear_id = self._find_parent_issue(issue, beads_id_to_issue)
-                self._sync_issue(issue, result, last_sync, parent_linear_id, milestone_id)
+                self._sync_issue(issue, result, last_sync, beads_id_to_issue)
             except Exception as e:
                 self.logger.error(f"Failed to sync task {beads_id}: {e}")
                 result.failed.append((beads_id, str(e)))
@@ -245,13 +233,12 @@ class SyncEngine:
         self.logger.info(f"Push complete: {result.summary()}")
         return result
 
-    def _find_parent_milestone_id(
+    def _find_parent_work_item_id(
         self, issue: BeadsIssue, beads_id_to_issue: dict[str, BeadsIssue]
-    ) -> str | None:
-        """Find the milestone ID from an epic parent for this issue.
+    ) -> int | None:
+        """Find the Azure DevOps work item ID of a parent issue.
 
-        Walks up the dependency chain to find an epic parent and returns
-        its milestone ID from the cache.
+        Uses Beads dependencies to find parent work items.
         """
         dependencies = issue.get("dependencies", [])
         if not dependencies:
@@ -262,67 +249,23 @@ class SyncEngine:
             if not depends_on_id:
                 continue
 
-            parent_issue = beads_id_to_issue.get(depends_on_id)
-            if not parent_issue:
-                continue
-
-            if parent_issue.get("issue_type", "").lower() == "epic":
-                # Check cache first (populated during Phase 1)
-                if depends_on_id in self._milestone_cache:
-                    milestone_id = self._milestone_cache[depends_on_id]
-                    self.logger.debug(
-                        f"Found epic parent {depends_on_id} -> milestone {milestone_id}"
-                    )
-                    return milestone_id
-
-                # Fallback: extract from external_ref
-                parent_external_ref = parent_issue.get("external_ref")
-                milestone_id = self._extract_milestone_id(parent_external_ref)
-                if milestone_id:
-                    self._milestone_cache[depends_on_id] = milestone_id
-                    self.logger.debug(
-                        f"Found epic parent {depends_on_id} -> milestone {milestone_id}"
-                    )
-                    return milestone_id
-
-        return None
-
-    def _find_parent_issue(
-        self, issue: BeadsIssue, beads_id_to_issue: dict[str, BeadsIssue]
-    ) -> str | None:
-        """Find the Linear issue ID of a parent issue for sub-issues.
-
-        Any issue can be a parent except epics (which become milestones).
-        Supports: feature→task, task→task, feature→feature relationships.
-        """
-        issue_type = issue.get("issue_type", "").lower()
-        # Epics and features don't have parent issues (epics are milestones)
-        if issue_type == "epic":
-            return None
-
-        dependencies = issue.get("dependencies", [])
-        if not dependencies:
-            return None
-
-        for dep in dependencies:
-            depends_on_id = dep.get("depends_on_id")
-            if not depends_on_id:
-                continue
+            # Check cache first
+            if depends_on_id in self._parent_cache:
+                return self._parent_cache[depends_on_id]
 
             parent_issue = beads_id_to_issue.get(depends_on_id)
             if not parent_issue:
                 continue
 
-            parent_type = parent_issue.get("issue_type", "").lower()
-            # Any non-epic issue type can be a parent
-            if parent_type in ("feature", "task", "bug", "chore"):
-                parent_external_ref = parent_issue.get("external_ref")
-                linear_id = self._extract_linear_id(parent_external_ref)
-                if linear_id:
-                    self.logger.debug(
-                        f"Found parent {depends_on_id} ({parent_type}) -> Linear {linear_id}"
-                    )
-                    return linear_id
+            # Extract ADO work item ID from parent's external_ref
+            parent_external_ref = parent_issue.get("external_ref")
+            ado_id = self._extract_ado_id(parent_external_ref)
+            if ado_id:
+                self._parent_cache[depends_on_id] = ado_id
+                self.logger.debug(
+                    f"Found parent {depends_on_id} -> ADO work item #{ado_id}"
+                )
+                return ado_id
 
         return None
 
@@ -364,119 +307,13 @@ class SyncEngine:
             # Invalid timestamp, assume needs sync
             return True
 
-    def _sync_epic_to_milestone(
-        self, issue: BeadsIssue, result: SyncResult, last_sync: datetime | None
-    ) -> None:
-        """Sync a Beads epic to a Linear milestone.
-
-        Epics are synced as milestones instead of regular issues.
-        The milestone ID is stored as external_ref: 'linear:milestone:<id>'.
-
-        Args:
-            issue: Beads epic issue to sync
-            result: SyncResult to update
-            last_sync: Timestamp of last sync for change detection
-        """
-        beads_id = issue.get("id", "unknown")
-        title = issue.get("title", "Untitled")
-        external_ref = issue.get("external_ref")
-
-        self.logger.debug(f"Processing epic {beads_id} as milestone: {title}")
-
-        milestone_id = self._extract_milestone_id(external_ref)
-
-        if milestone_id:
-            # Epic already mapped to milestone - always update
-            self._milestone_cache[beads_id] = milestone_id
-            self._update_milestone(issue, milestone_id, result)
-        else:
-            # New epic - create milestone
-            self._create_milestone(issue, result)
-
-    def _create_milestone(self, issue: BeadsIssue, result: SyncResult) -> None:
-        """Create a new Linear milestone for a Beads epic."""
-        beads_id = issue.get("id", "unknown")
-        title = issue.get("title", "Untitled")
-        description = issue.get("description", "")
-
-        self.logger.info(f"Creating Linear milestone for epic {beads_id}: {title}")
-
-        if self.dry_run:
-            self.logger.info(f"[DRY-RUN] Would create milestone: {title}")
-            result.created.append(beads_id)
-            return
-
-        try:
-            # Use get_or_create to handle the case where milestone already exists
-            # (e.g., if a previous sync created it but failed to update external_ref)
-            milestone_id = self.linear_client.get_or_create_milestone(
-                name=title,
-                description=self._format_description(description, beads_id),
-            )
-
-            self.logger.info(f"Created/found milestone '{title}' (ID: {milestone_id})")
-
-            # Cache for child resolution
-            self._milestone_cache[beads_id] = milestone_id
-
-            # Update Beads issue with external_ref
-            self._update_beads_milestone_ref(issue, milestone_id)
-
-            result.created.append(beads_id)
-
-        except Exception as e:
-            raise LinearSyncError(f"Failed to create milestone for epic {beads_id}") from e
-
-    def _update_milestone(
-        self, issue: BeadsIssue, milestone_id: str, result: SyncResult
-    ) -> None:
-        """Update an existing Linear milestone."""
-        beads_id = issue.get("id", "unknown")
-        title = issue.get("title", "Untitled")
-        description = issue.get("description", "")
-
-        self.logger.info(f"Updating milestone {milestone_id} from epic {beads_id}")
-
-        # Cache for child resolution
-        self._milestone_cache[beads_id] = milestone_id
-
-        if self.dry_run:
-            self.logger.info(f"[DRY-RUN] Would update milestone {milestone_id}: {title}")
-            result.updated.append(beads_id)
-            return
-
-        try:
-            self.linear_client.update_milestone(
-                milestone_id=milestone_id,
-                name=title,
-                description=self._format_description(description, beads_id),
-            )
-
-            self.logger.info(f"Updated milestone {milestone_id}")
-            result.updated.append(beads_id)
-
-        except Exception as e:
-            raise LinearSyncError(f"Failed to update milestone {milestone_id}") from e
-
-    def _update_beads_milestone_ref(self, issue: BeadsIssue, milestone_id: str) -> None:
-        """Update Beads issue with Linear milestone external_ref."""
-        beads_id = issue.get("id", "unknown")
-        external_ref = f"linear:milestone:{milestone_id}"
-
-        self.logger.debug(f"Setting external_ref for epic {beads_id}: {external_ref}")
-
-        issue["external_ref"] = external_ref
-        self.beads_store.write_issue(issue)
-
-        self.logger.info(f"Updated epic {beads_id} with external_ref: {external_ref}")
-
     def pull(self) -> SyncResult:
-        """Pull changes from Linear to Beads.
+        """Pull changes from Azure DevOps to Beads.
 
-        For each Linear issue updated since last sync:
+        For each Azure DevOps work item updated since last sync:
         1. Find matching Beads issue via external_ref
         2. Use conflict resolution to determine winner
-        3. If Linear wins, update Beads
+        3. If Azure DevOps wins, update Beads
 
         Returns:
             SyncResult with operation counts
@@ -488,46 +325,47 @@ class SyncEngine:
 
         if last_sync is None:
             last_sync = datetime.fromtimestamp(0, tz=UTC)
-            self.logger.info("No previous sync found, fetching all Linear issues")
+            self.logger.info("No previous sync found, fetching all Azure DevOps work items")
         else:
-            self.logger.info(f"Fetching Linear issues updated since {last_sync.isoformat()}")
+            self.logger.info(f"Fetching Azure DevOps work items updated since {last_sync.isoformat()}")
 
-        # Fetch Linear issues
+        # Fetch Azure DevOps work items
         try:
-            linear_issues = self.linear_client.fetch_issues_updated_since(last_sync)
-            self.logger.info(f"Found {len(linear_issues)} Linear issues to process")
+            # Convert to ISO format string for WIQL
+            updated_after = last_sync.strftime("%Y-%m-%dT%H:%M:%SZ")
+            ado_work_items = self.azdo_client.fetch_work_items_updated_since(updated_after)
+            self.logger.info(f"Found {len(ado_work_items)} Azure DevOps work items to process")
         except Exception as e:
-            self.logger.error(f"Failed to fetch Linear issues: {e}")
-            raise LinearSyncError(f"Failed to fetch Linear issues: {e}") from e
+            self.logger.error(f"Failed to fetch Azure DevOps work items: {e}")
+            raise AzureDevOpsSyncError(f"Failed to fetch Azure DevOps work items: {e}") from e
 
         # Build reverse mapping from Beads external_ref (source of truth)
         beads_issues = self.beads_store.read_issues()
-        linear_to_beads: dict[str, BeadsIssue] = {}
+        ado_to_beads: dict[int, BeadsIssue] = {}
         for beads_issue in beads_issues:
             external_ref = beads_issue.get("external_ref")
-            linear_id = self._extract_linear_id(external_ref)
-            if linear_id:
-                linear_to_beads[linear_id] = beads_issue
+            ado_id = self._extract_ado_id(external_ref)
+            if ado_id:
+                ado_to_beads[ado_id] = beads_issue
 
-        self.logger.debug(f"Built mapping for {len(linear_to_beads)} Beads issues with external_ref")
+        self.logger.debug(f"Built mapping for {len(ado_to_beads)} Beads issues with external_ref")
 
-        # Process each Linear issue
-        for linear_issue in linear_issues:
-            linear_id = linear_issue["id"]
-            linear_identifier = linear_issue["identifier"]
+        # Process each Azure DevOps work item
+        for ado_work_item in ado_work_items:
+            ado_id = ado_work_item["id"]
 
-            beads_issue = linear_to_beads.get(linear_id)
+            beads_issue = ado_to_beads.get(ado_id)
             if not beads_issue:
                 self.logger.debug(
-                    f"Linear issue {linear_identifier} has no matching Beads issue, skipping"
+                    f"Azure DevOps work item #{ado_id} has no matching Beads issue, skipping"
                 )
                 continue
 
             beads_id = beads_issue.get("id", "unknown")
             try:
-                self._pull_issue(beads_issue, linear_issue, result)
+                self._pull_issue(beads_issue, ado_work_item, result)
             except Exception as e:
-                self.logger.error(f"Failed to pull issue {beads_id} from Linear: {e}")
+                self.logger.error(f"Failed to pull issue {beads_id} from Azure DevOps: {e}")
                 result.failed.append((beads_id, str(e)))
 
         # Update sync timestamp
@@ -540,75 +378,85 @@ class SyncEngine:
         return result
 
     def _pull_issue(
-        self, beads_issue: BeadsIssue, linear_issue: LinearIssue, result: SyncResult
+        self, beads_issue: BeadsIssue, ado_work_item: AzureDevOpsWorkItem, result: SyncResult
     ) -> None:
-        """Pull a single Linear issue to Beads if Linear wins conflict resolution."""
+        """Pull a single Azure DevOps work item to Beads if ADO wins conflict resolution."""
         beads_id = beads_issue.get("id", "unknown")
-        linear_identifier = linear_issue["identifier"]
+        ado_id = ado_work_item["id"]
+        fields = ado_work_item.get("fields", {})
 
         beads_updated_at = beads_issue.get("updated_at")
-        linear_updated_at = linear_issue["updatedAt"]
+        ado_updated_at = fields.get("System.ChangedDate")
 
-        winner = resolve_conflict(beads_updated_at, linear_updated_at)
+        winner = resolve_conflict(beads_updated_at, ado_updated_at)
 
         if winner == "beads":
             self.logger.debug(
-                f"Beads issue {beads_id} is newer than Linear {linear_identifier}, skipping"
+                f"Beads issue {beads_id} is newer than ADO #{ado_id}, skipping"
             )
             result.skipped.append(beads_id)
             return
 
         self.logger.info(
-            f"Linear issue {linear_identifier} is newer, updating Beads issue {beads_id}"
+            f"Azure DevOps #{ado_id} is newer, updating Beads issue {beads_id}"
         )
 
         if self.dry_run:
             self.logger.info(
-                f"[DRY-RUN] Would update Beads issue {beads_id} from Linear {linear_identifier}"
+                f"[DRY-RUN] Would update Beads issue {beads_id} from ADO #{ado_id}"
             )
             result.pulled.append(beads_id)
             return
 
-        # Update Beads issue with Linear data
-        beads_issue["title"] = linear_issue["title"]
-        beads_issue["description"] = linear_issue.get("description") or ""
-        beads_issue["updated_at"] = linear_updated_at
+        # Update Beads issue with Azure DevOps data
+        beads_issue["title"] = fields.get("System.Title", "")
+        beads_issue["description"] = fields.get("System.Description") or ""
+        if ado_updated_at:
+            beads_issue["updated_at"] = ado_updated_at
 
-        # Map Linear state to Beads status
-        linear_state_name = linear_issue["state"]["name"]
-        beads_status = linear_state_to_beads_status(linear_state_name)
+        # Map Azure DevOps state to Beads status
+        ado_state = fields.get("System.State", "")
+        work_item_type = fields.get("System.WorkItemType", "Task")
+        workflow_states = self._get_workflow_states(work_item_type)
+        beads_status = ado_state_to_beads_status(ado_state, workflow_states)
 
         if beads_status:
             beads_issue["status"] = beads_status
         else:
             self.logger.warning(
-                f"Unknown Linear state '{linear_state_name}' for {linear_identifier}"
+                f"Unknown ADO state '{ado_state}' for work item #{ado_id}"
             )
+
+        # Map Azure DevOps priority to Beads priority
+        ado_priority = fields.get("Microsoft.VSTS.Common.Priority")
+        if ado_priority is not None:
+            beads_issue["priority"] = ado_priority_to_beads(ado_priority)
+
+        # Map Azure DevOps work item type to Beads issue_type
+        beads_issue["issue_type"] = ado_type_to_beads_type(work_item_type)
 
         # Write to Beads
         try:
             self.beads_store.write_issue(beads_issue)
-            self.logger.info(f"Updated Beads issue {beads_id} from Linear {linear_identifier}")
+            self.logger.info(f"Updated Beads issue {beads_id} from ADO #{ado_id}")
             result.pulled.append(beads_id)
         except Exception as e:
-            raise LinearSyncError(f"Failed to write Beads issue {beads_id}") from e
+            raise AzureDevOpsSyncError(f"Failed to write Beads issue {beads_id}") from e
 
     def _sync_issue(
         self,
         issue: BeadsIssue,
         result: SyncResult,
         last_sync: datetime | None,
-        parent_linear_id: str | None = None,
-        milestone_id: str | None = None,
+        beads_id_to_issue: dict[str, BeadsIssue],
     ) -> None:
-        """Sync a single Beads issue to Linear.
+        """Sync a single Beads issue to Azure DevOps.
 
         Args:
             issue: Beads issue to sync
             result: SyncResult to update
             last_sync: Timestamp of last sync for change detection
-            parent_linear_id: Linear ID of parent issue for sub-issues
-            milestone_id: Linear milestone ID to associate with (for features under epics)
+            beads_id_to_issue: Lookup map for parent resolution
         """
         beads_id = issue.get("id", "unknown")
         title = issue.get("title", "Untitled")
@@ -616,158 +464,172 @@ class SyncEngine:
 
         self.logger.debug(f"Processing issue {beads_id}: {title}")
 
-        linear_id = self._extract_linear_id(external_ref)
+        ado_id = self._extract_ado_id(external_ref)
 
-        if linear_id:
-            # Issue already mapped - always update to ensure hierarchy is correct
-            self._update_linear_issue(issue, linear_id, result, parent_linear_id, milestone_id)
+        # Find parent work item for hierarchy
+        parent_id = self._find_parent_work_item_id(issue, beads_id_to_issue)
+
+        if ado_id:
+            # Issue already mapped - check if needs update
+            if self._needs_sync(issue, last_sync):
+                self._update_ado_work_item(issue, ado_id, result, parent_id)
+            else:
+                self.logger.debug(f"Skipping unchanged issue {beads_id}")
+                result.skipped.append(beads_id)
         else:
-            # New issue - create in Linear
-            self._create_linear_issue(issue, result, parent_linear_id, milestone_id)
+            # New issue - create in Azure DevOps
+            self._create_ado_work_item(issue, result, parent_id)
 
-    def _extract_linear_id(self, external_ref: str | None) -> str | None:
-        """Extract Linear issue ID from external_ref.
+    def _extract_ado_id(self, external_ref: str | None) -> int | None:
+        """Extract Azure DevOps work item ID from external_ref.
 
-        Handles both 'linear:<id>' and 'linear:milestone:<id>' formats.
-        Returns None for milestone refs.
+        Format: 'azdo:<id>'
         """
         if not external_ref:
             return None
-        if external_ref.startswith("linear:milestone:"):
-            return None  # Not a regular issue
-        if external_ref.startswith("linear:"):
-            return external_ref[7:]
+        if external_ref.startswith("azdo:"):
+            try:
+                return int(external_ref[5:])
+            except ValueError:
+                return None
         return None
 
-    def _extract_milestone_id(self, external_ref: str | None) -> str | None:
-        """Extract Linear milestone ID from external_ref."""
-        if not external_ref:
-            return None
-        if external_ref.startswith("linear:milestone:"):
-            return external_ref[17:]
-        return None
-
-    def _create_linear_issue(
+    def _create_ado_work_item(
         self,
         issue: BeadsIssue,
         result: SyncResult,
-        parent_id: str | None = None,
-        milestone_id: str | None = None,
+        parent_id: int | None = None,
     ) -> None:
-        """Create a new Linear issue for a Beads issue."""
+        """Create a new Azure DevOps work item for a Beads issue."""
         beads_id = issue.get("id", "unknown")
         title = issue.get("title", "Untitled")
         description = issue.get("description", "")
         status = issue.get("status", "open")
         priority = issue.get("priority", 2)
-        issue_type = issue.get("issue_type", "")
+        issue_type = issue.get("issue_type", "task")
 
-        state_id = beads_status_to_linear_state_with_fallback(status, self.workflow_states)
+        # Map Beads issue_type to ADO work item type
+        work_item_type = beads_type_to_ado_type(issue_type, self.available_types)
 
-        label_ids: list[str] = []
-        label_id = self._get_label_id(issue_type)
-        if label_id:
-            label_ids.append(label_id)
+        # Get workflow states for this type
+        workflow_states = self._get_workflow_states(work_item_type)
 
-        self.logger.info(f"Creating Linear issue for Beads {beads_id}: {title}")
-        if milestone_id:
-            self.logger.debug(f"  -> Associated with milestone: {milestone_id}")
+        # Map Beads status to ADO state
+        ado_state = beads_status_to_ado_state(
+            status, work_item_type, workflow_states, self.process_name
+        )
+
+        # Map Beads priority to ADO priority
+        ado_priority = beads_priority_to_ado(priority)
+
+        # Add beads ID as tag for reverse lookup
+        tags = f"beads:{beads_id}"
+
+        self.logger.info(f"Creating Azure DevOps {work_item_type} for Beads {beads_id}: {title}")
         if parent_id:
-            self.logger.debug(f"  -> Sub-issue of parent: {parent_id}")
+            self.logger.debug(f"  -> Child of parent work item #{parent_id}")
 
         if self.dry_run:
-            self.logger.info(f"[DRY-RUN] Would create Linear issue: {title}")
+            self.logger.info(f"[DRY-RUN] Would create ADO {work_item_type}: {title}")
             result.created.append(beads_id)
             return
 
         try:
-            linear_issue = self.linear_client.create_issue(
+            work_item = self.azdo_client.create_work_item(
+                work_item_type=work_item_type,
                 title=title,
                 description=self._format_description(description, beads_id),
-                state_id=state_id,
-                priority=self._map_priority(priority),
-                label_ids=label_ids if label_ids else None,
+                state=ado_state,
+                priority=ado_priority,
+                tags=tags,
                 parent_id=parent_id,
-                milestone_id=milestone_id,
             )
 
-            linear_id = linear_issue["id"]
-            linear_identifier = linear_issue["identifier"]
+            ado_id = work_item["id"]
+            self.logger.info(f"Created Azure DevOps {work_item_type} #{ado_id}")
 
-            self.logger.info(f"Created Linear issue {linear_identifier} (ID: {linear_id})")
+            # Cache for child resolution
+            self._parent_cache[beads_id] = ado_id
 
             # Update Beads issue with external_ref (source of truth)
-            self._update_beads_external_ref(issue, linear_id)
+            self._update_beads_external_ref(issue, ado_id)
 
             result.created.append(beads_id)
 
         except Exception as e:
-            raise LinearSyncError(f"Failed to create Linear issue for {beads_id}") from e
+            raise AzureDevOpsSyncError(f"Failed to create ADO work item for {beads_id}") from e
 
-    def _update_linear_issue(
+    def _update_ado_work_item(
         self,
         issue: BeadsIssue,
-        linear_id: str,
+        ado_id: int,
         result: SyncResult,
-        parent_id: str | None = None,
-        milestone_id: str | None = None,
+        parent_id: int | None = None,
     ) -> None:
-        """Update an existing Linear issue."""
+        """Update an existing Azure DevOps work item."""
         beads_id = issue.get("id", "unknown")
         title = issue.get("title", "Untitled")
         description = issue.get("description", "")
         status = issue.get("status", "open")
         priority = issue.get("priority", 2)
-        issue_type = issue.get("issue_type", "")
+        issue_type = issue.get("issue_type", "task")
 
-        state_id = beads_status_to_linear_state_with_fallback(status, self.workflow_states)
+        # Map Beads issue_type to ADO work item type (for state lookup)
+        work_item_type = beads_type_to_ado_type(issue_type, self.available_types)
 
-        label_ids: list[str] = []
-        label_id = self._get_label_id(issue_type)
-        if label_id:
-            label_ids.append(label_id)
+        # Get workflow states for this type
+        workflow_states = self._get_workflow_states(work_item_type)
 
-        self.logger.info(f"Updating Linear issue {linear_id} from Beads {beads_id}")
+        # Map Beads status to ADO state
+        ado_state = beads_status_to_ado_state(
+            status, work_item_type, workflow_states, self.process_name
+        )
+
+        # Map Beads priority to ADO priority
+        ado_priority = beads_priority_to_ado(priority)
+
+        self.logger.info(f"Updating Azure DevOps work item #{ado_id} from Beads {beads_id}")
+
+        # Cache for child resolution
+        self._parent_cache[beads_id] = ado_id
 
         if self.dry_run:
-            self.logger.info(f"[DRY-RUN] Would update Linear issue {linear_id}: {title}")
+            self.logger.info(f"[DRY-RUN] Would update ADO #{ado_id}: {title}")
             result.updated.append(beads_id)
             return
 
         try:
-            self.linear_client.update_issue(
-                issue_id=linear_id,
+            self.azdo_client.update_work_item(
+                work_item_id=ado_id,
                 title=title,
                 description=self._format_description(description, beads_id),
-                state_id=state_id,
-                priority=self._map_priority(priority),
-                label_ids=label_ids if label_ids else None,
+                state=ado_state,
+                priority=ado_priority,
                 parent_id=parent_id,
-                milestone_id=milestone_id,
             )
 
-            self.logger.info(f"Updated Linear issue {linear_id}")
+            self.logger.info(f"Updated Azure DevOps work item #{ado_id}")
             result.updated.append(beads_id)
 
-        except LinearAPIError as e:
+        except AzureDevOpsAPIError as e:
             error_msg = str(e).lower()
-            if "not found" in error_msg or "entity not found" in error_msg:
+            if "not found" in error_msg or "does not exist" in error_msg:
                 self.logger.warning(
-                    f"Linear issue {linear_id} not found, re-creating for {beads_id}..."
+                    f"Azure DevOps work item #{ado_id} not found, re-creating for {beads_id}..."
                 )
-                # Clear external_ref and create new issue with proper hierarchy
+                # Clear external_ref and create new work item
                 issue.pop("external_ref", None)
-                self._create_linear_issue(issue, result, parent_id, milestone_id)
+                self._create_ado_work_item(issue, result, parent_id)
             else:
-                raise LinearSyncError(f"Failed to update Linear issue {linear_id}") from e
+                raise AzureDevOpsSyncError(f"Failed to update ADO work item #{ado_id}") from e
 
         except Exception as e:
-            raise LinearSyncError(f"Failed to update Linear issue {linear_id}") from e
+            raise AzureDevOpsSyncError(f"Failed to update ADO work item #{ado_id}") from e
 
-    def _update_beads_external_ref(self, issue: BeadsIssue, linear_id: str) -> None:
-        """Update Beads issue with Linear external_ref."""
+    def _update_beads_external_ref(self, issue: BeadsIssue, ado_id: int) -> None:
+        """Update Beads issue with Azure DevOps external_ref."""
         beads_id = issue.get("id", "unknown")
-        external_ref = f"linear:{linear_id}"
+        external_ref = f"azdo:{ado_id}"
 
         self.logger.debug(f"Setting external_ref for {beads_id}: {external_ref}")
 
@@ -783,35 +645,22 @@ class SyncEngine:
             return description + footer
         return "_No description_" + footer
 
-    def _map_priority(self, beads_priority: int) -> int:
-        """Map Beads priority (0-4) to Linear priority (0-4).
-
-        Beads: 0=critical, 1=high, 2=medium, 3=low, 4=backlog
-        Linear: 0=no priority, 1=urgent, 2=high, 3=medium, 4=low
-        """
-        if beads_priority == 0:
-            return 1  # Urgent
-        elif beads_priority == 4:
-            return 0  # No priority (backlog)
-        else:
-            return beads_priority + 1
-
 
 def create_sync_engine(
     beads_jsonl: Path | None = None,
     state_file: Path | None = None,
     dry_run: bool = False,
     force: bool = False,
-    linear_client: LinearClient | None = None,
+    azdo_client: AzureDevOpsClient | None = None,
 ) -> SyncEngine:
     """Factory function to create a configured SyncEngine.
 
     Args:
         beads_jsonl: Path to Beads JSONL file (auto-detects if None)
-        state_file: Path to sync state file (defaults to .beads/linear_sync_state.json)
+        state_file: Path to sync state file (defaults to .beads/azdo_sync_state.json)
         dry_run: If True, don't make actual changes
         force: If True, sync all issues regardless of updated_at
-        linear_client: Optional pre-configured LinearClient
+        azdo_client: Optional pre-configured AzureDevOpsClient
 
     Returns:
         Configured SyncEngine instance
@@ -831,15 +680,15 @@ def create_sync_engine(
 
     beads_store = BeadsStore(beads_dir)
 
-    if linear_client is None:
-        linear_client = LinearClient()
+    if azdo_client is None:
+        azdo_client = AzureDevOpsClient()
 
-    state_path = state_file or Path(".beads/linear_sync_state.json")
+    state_path = state_file or Path(".beads/azdo_sync_state.json")
     sync_state = SyncState(state_path)
 
     return SyncEngine(
         beads_store=beads_store,
-        linear_client=linear_client,
+        azdo_client=azdo_client,
         sync_state=sync_state,
         dry_run=dry_run,
         force=force,
