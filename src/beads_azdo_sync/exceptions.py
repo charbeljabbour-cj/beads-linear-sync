@@ -39,23 +39,6 @@ class BeadsError(SyncError):
     pass
 
 
-class LinearSyncError(SyncError):
-    """Exception raised for Linear synchronization errors.
-
-    This includes errors during the sync process such as:
-    - State management failures
-    - Mapping errors between Beads and Linear
-    - Sync conflict resolution issues
-
-    Note: This is separate from LinearAPIError which handles
-    direct API communication failures.
-
-    DEPRECATED: Use AzureDevOpsSyncError instead.
-    """
-
-    pass
-
-
 class AzureDevOpsSyncError(SyncError):
     """Exception raised for Azure DevOps synchronization errors.
 
