@@ -10,9 +10,9 @@ from argparse import ArgumentParser, Namespace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from beads_linear_sync.beads_store import BeadsIssue, BeadsStore
-from beads_linear_sync.exceptions import BeadsError, ConfigurationError
-from beads_linear_sync.sync_state import SyncState
+from beads_azdo_sync.beads_store import BeadsIssue, BeadsStore
+from beads_azdo_sync.exceptions import BeadsError, ConfigurationError
+from beads_azdo_sync.sync_state import SyncState
 
 from .base import BaseCommand
 

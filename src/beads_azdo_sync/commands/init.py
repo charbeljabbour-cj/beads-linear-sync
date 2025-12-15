@@ -18,11 +18,11 @@ from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from typing import Any, cast
 
-from beads_linear_sync.config import DEFAULT_PROJECT_CONFIG_FILE, save_config
-from beads_linear_sync.exceptions import ConfigurationError
-from beads_linear_sync.linear_client import LinearAPIError, LinearClient
-from beads_linear_sync.project import ProjectInfo, detect_project, find_beads_root
-from beads_linear_sync.templates import SETTINGS_HOOK_ENTRY, get_hook_script, get_settings_json
+from beads_azdo_sync.config import DEFAULT_PROJECT_CONFIG_FILE, save_config
+from beads_azdo_sync.exceptions import ConfigurationError
+from beads_azdo_sync.linear_client import LinearAPIError, LinearClient
+from beads_azdo_sync.project import ProjectInfo, detect_project, find_beads_root
+from beads_azdo_sync.templates import SETTINGS_HOOK_ENTRY, get_hook_script, get_settings_json
 
 from .base import BaseCommand
 
@@ -223,7 +223,7 @@ your project's own .env file."""
             print(f"[OK] Hooks directory: {project.hooks_dir}")
 
             # Check hook script
-            hook_script = project.hooks_dir / "beads_linear_sync.sh"
+            hook_script = project.hooks_dir / "beads_azdo_sync.sh"
             if hook_script.exists():
                 print(f"[OK] Hook script: {hook_script}")
                 # Check if executable
@@ -510,7 +510,7 @@ Next steps:
             print(f"  Created: {project.hooks_dir}")
 
         # Write hook script
-        hook_script = project.hooks_dir / "beads_linear_sync.sh"
+        hook_script = project.hooks_dir / "beads_azdo_sync.sh"
         hook_content = get_hook_script(mode)
 
         with hook_script.open("w", encoding="utf-8", newline="\n") as f:
@@ -545,7 +545,7 @@ Next steps:
             hook_exists = False
             stop_hooks = cast(list[dict[str, str]], settings["hooks"]["Stop"])
             for hook in stop_hooks:
-                if "beads_linear_sync" in hook.get("command", ""):
+                if "beads_azdo_sync" in hook.get("command", ""):
                     hook_exists = True
                     break
 

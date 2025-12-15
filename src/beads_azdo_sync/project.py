@@ -116,7 +116,7 @@ def detect_project(start_path: Path | None = None) -> ProjectInfo | None:
 
     # Check if Linear sync is already configured
     has_linear_sync = False
-    hook_script = hooks_dir / "beads_linear_sync.sh"
+    hook_script = hooks_dir / "beads_azdo_sync.sh"
     settings_file = claude_dir / "settings.local.json"
 
     if hook_script.exists() or settings_file.exists():

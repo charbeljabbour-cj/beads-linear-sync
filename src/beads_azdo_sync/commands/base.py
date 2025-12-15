@@ -9,10 +9,10 @@ from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass
 from pathlib import Path
 
-from beads_linear_sync.beads_store import BeadsStore
-from beads_linear_sync.exceptions import BeadsError, ConfigurationError
-from beads_linear_sync.logger import get_logger, setup_logger
-from beads_linear_sync.sync_engine import SyncEngine, create_sync_engine
+from beads_azdo_sync.beads_store import BeadsStore
+from beads_azdo_sync.exceptions import BeadsError, ConfigurationError
+from beads_azdo_sync.logger import get_logger, setup_logger
+from beads_azdo_sync.sync_engine import SyncEngine, create_sync_engine
 
 
 @dataclass
@@ -54,7 +54,7 @@ class BaseCommand(ABC):
 
     def __init__(self) -> None:
         """Initialize the command."""
-        self.logger = get_logger(f"beads_linear_sync.commands.{self.name}")
+        self.logger = get_logger(f"beads_azdo_sync.commands.{self.name}")
 
     @abstractmethod
     def add_arguments(self, parser: ArgumentParser) -> None:
@@ -100,8 +100,8 @@ class BaseCommand(ABC):
         Args:
             verbose: Enable verbose (DEBUG) logging
         """
-        setup_logger("beads_linear_sync", verbose=verbose)
-        self.logger = get_logger(f"beads_linear_sync.commands.{self.name}")
+        setup_logger("beads_azdo_sync", verbose=verbose)
+        self.logger = get_logger(f"beads_azdo_sync.commands.{self.name}")
 
     def resolve_beads_path(self, beads_jsonl: Path | None) -> Path:
         """Resolve the Beads JSONL path, auto-detecting if needed.

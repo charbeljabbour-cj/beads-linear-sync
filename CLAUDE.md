@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This repository implements a **Python-based sync between Beads and Linear**:
+This repository implements a **Python-based sync between Beads and Azure DevOps**:
 - **Beads**: Local, repo-backed issue graph used by AI agents (source of truth for execution)
-- **Linear**: Team/client-facing tracker (source of truth for project visibility)
+- **Azure DevOps**: Team/client-facing tracker (source of truth for project visibility)
 
 The sync runs automatically via Claude Code's `Stop` hook after each agent session.
 
@@ -16,34 +16,34 @@ The sync runs automatically via Claude Code's `Stop` hook after each agent sessi
 
 ### Two-Phase Implementation
 
-**Phase 1 - One-way sync (Beads → Linear)**
+**Phase 1 - One-way sync (Beads → Azure DevOps)**
 - Triggered via Claude `Stop` hook → shell script → Python sync engine
-- Creates/updates Linear issues based on Beads state
-- Stores Linear mapping in Beads via `external_ref` field
+- Creates/updates Azure DevOps work items based on Beads state
+- Stores Azure DevOps mapping in Beads via `external_ref` field
 
-**Phase 2 - Two-way sync (Beads ↔ Linear)**
-- Polls Linear for changes (no webhooks)
+**Phase 2 - Two-way sync (Beads ↔ Azure DevOps)**
+- Polls Azure DevOps for changes (no webhooks)
 - Uses "last writer wins" conflict resolution via timestamps
-- `--mode pull-push` fetches Linear changes, then pushes Beads changes
+- `--mode pull-push` fetches Azure DevOps changes, then pushes Beads changes
 
-### Key Files (To Be Created)
+### Key Files
 
 ```
 .claude/
 ├── hooks/
-│   ├── beads_linear_sync.sh    # Shell hook script
-│   └── beads_linear_sync.py    # Python sync engine
+│   └── beads_azdo_sync.sh      # Shell hook script
 └── settings.local.json          # Hook configuration
+src/beads_azdo_sync/             # Python sync engine
 .beads/
 ├── issues.jsonl                 # Beads issue storage
-└── linear_sync_state.json       # Sync state (timestamps, hashes)
+└── azdo_sync_state.json         # Sync state (timestamps, hashes)
 ```
 
 ### Data Mapping
 
-- `external_ref = "linear:<LinearIssueID>"` links Beads issues to Linear
-- Status mapping defined in Python: `BEADS_TO_LINEAR_STATE` / `LINEAR_TO_BEADS_STATUS`
-- Linear states fetched at startup and mapped by name → ID
+- `external_ref = "azdo:<WorkItemID>"` links Beads issues to Azure DevOps
+- Status mapping defined in Python: `BEADS_TO_AZDO_STATE` / `AZDO_TO_BEADS_STATUS`
+- Azure DevOps states fetched at startup and mapped by name → ID
 
 ## Development Tools
 
@@ -68,11 +68,11 @@ uv run pyright
 ## Environment Variables
 
 Required:
-- `LINEAR_API_KEY` - Linear personal API key
+- `AZURE_DEVOPS_PAT` - Azure DevOps Personal Access Token
+- `AZURE_DEVOPS_ORG` - Azure DevOps organization name
+- `AZURE_DEVOPS_PROJECT` - Azure DevOps project name
 
 Optional:
-- `LINEAR_TEAM_ID` or `LINEAR_TEAM_KEY` - Target Linear team
-- `LINEAR_PROJECT_ID` - Target Linear project
 - `BEADS_JSONL_PATH` - Custom path to issues.jsonl
 - `BEADS_SYNC_STATE_FILE` - Custom path to sync state file
 
@@ -81,15 +81,13 @@ Optional:
 ### Python Sync Script
 ```bash
 # Phase 1: One-way push
-python3 .claude/hooks/beads_linear_sync.py --mode push
+beads-azdo-sync push
 
 # Phase 2: Two-way sync
-python3 .claude/hooks/beads_linear_sync.py --mode pull-push
+beads-azdo-sync sync
 
 # With custom paths
-python3 .claude/hooks/beads_linear_sync.py --mode push \
-  --beads-jsonl .beads/issues.jsonl \
-  --state-file .beads/linear_sync_state.json
+beads-azdo-sync push --beads-jsonl .beads/issues.jsonl
 ```
 
 ### Beads CLI
@@ -100,7 +98,7 @@ bd show <id>         # View issue details
 bd create "title" -t task|bug|feature -p 0-4  # Create issue
 bd update <id> --status in_progress           # Claim work
 bd update <id> --status done                  # Update status
-bd update <id> --external-ref "linear:<id>"   # Set Linear mapping
+bd update <id> --external-ref "azdo:<id>"     # Set Azure DevOps mapping
 bd close <id> --reason "Done"                 # Complete issue
 bd sync              # Sync with git remote
 ```
@@ -125,15 +123,22 @@ bd sync              # Sync with git remote
 bd create "Found bug" -p 1 --deps discovered-from:<parent-id>
 ```
 
-## Linear GraphQL API
+## Azure DevOps REST API
 
-- Endpoint: `https://api.linear.app/graphql`
-- Auth: `Authorization: <LINEAR_API_KEY>` header
-- Key mutations: `issueCreate`, `issueUpdate`
-- Query team states at startup to build `state.name` → `state.id` mapping
+- Base URL: `https://dev.azure.com/{organization}/{project}/_apis/`
+- Auth: Basic auth with PAT (`:PAT` base64 encoded)
+- Create work item: `POST /_apis/wit/workitems/${type}?api-version=7.1`
+- Update work item: `PATCH /_apis/wit/workitems/{id}?api-version=7.1`
+- Query work items: `POST /_apis/wit/wiql?api-version=7.1`
+
+### Work Item Types (Process-dependent)
+- **Agile**: Epic, Feature, User Story, Task, Bug
+- **Scrum**: Epic, Feature, Product Backlog Item, Task, Bug
+- **Basic**: Epic, Issue, Task
+- **CMMI**: Epic, Feature, Requirement, Task, Bug
 
 ## Out of Scope
 
-- Linear webhooks
+- Azure DevOps webhooks
 - Comment/attachment syncing
-- Multi-tenant/multi-workspace support
+- Multi-tenant/multi-organization support

@@ -1,45 +1,48 @@
-"""Pull command: One-way sync from Linear to Beads.
+"""Push command: One-way sync from Beads to Linear.
 
-This command pulls changes from Linear to local Beads:
-- Fetches Linear issues updated since last sync
-- Updates corresponding Beads issues when Linear is newer
-- Uses timestamp-based conflict resolution (last writer wins)
+This command pushes local Beads issues to Linear:
+- Creates new Linear issues for unmapped Beads issues
+- Updates existing Linear issues when Beads content changes
+- Writes external_ref back to Beads after successful sync
 """
 
 from argparse import ArgumentParser, Namespace
 
-from beads_linear_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
-from beads_linear_sync.linear_client import LinearAPIError
+from beads_azdo_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
+from beads_azdo_sync.linear_client import LinearAPIError
 
 from .base import BaseCommand, add_common_arguments
 
 
-class PullCommand(BaseCommand):
-    """Pull Linear issues to Beads."""
+class PushCommand(BaseCommand):
+    """Push Beads issues to Linear."""
 
-    name = "pull"
-    help = "Pull Linear issues to Beads (one-way sync)"
-    description = """Pull changes from Linear to local Beads (one-way sync).
+    name = "push"
+    help = "Push Beads issues to Linear (one-way sync)"
+    description = """Push local Beads issues to Linear (one-way sync).
 
-Fetches Linear issues updated since the last sync and updates the
-corresponding Beads issues when Linear is newer. Uses timestamp-based
-conflict resolution (last writer wins)."""
+Creates new Linear issues for unmapped Beads issues and updates
+existing Linear issues when Beads content changes. The Linear
+issue ID is written back to Beads via the external_ref field."""
     epilog = """Examples:
-  # Pull all changes from Linear
-  beads-linear-sync pull
+  # Push all Beads issues to Linear
+  beads-linear-sync push
 
-  # Preview what would be pulled
-  beads-linear-sync pull --dry-run
+  # Preview what would be pushed
+  beads-linear-sync push --dry-run
 
-  # Pull with verbose logging
-  beads-linear-sync pull --verbose"""
+  # Push with verbose logging
+  beads-linear-sync push --verbose
+
+  # Push from custom Beads file
+  beads-linear-sync push --beads-jsonl /path/to/issues.jsonl"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
-        """Add pull-specific arguments."""
+        """Add push-specific arguments."""
         add_common_arguments(parser)
 
     def run(self, args: Namespace) -> int:
-        """Execute the pull command.
+        """Execute the push command.
 
         Args:
             args: Parsed command-line arguments
@@ -51,14 +54,14 @@ conflict resolution (last writer wins)."""
         self.setup_logging(ctx.verbose)
 
         try:
-            self.print_header("Linear -> Beads Pull", ctx)
+            self.print_header("Beads -> Linear Push", ctx)
 
             # Create sync engine
             sync_engine = self.create_sync_engine(ctx)
 
-            # Execute pull
-            self.logger.info("\nStarting pull sync (Linear -> Beads)...")
-            result = sync_engine.pull()
+            # Execute push
+            self.logger.info("\nStarting push sync (Beads -> Linear)...")
+            result = sync_engine.push()
             self.logger.info(f"\nSync complete: {result.summary()}")
 
             # Report failures

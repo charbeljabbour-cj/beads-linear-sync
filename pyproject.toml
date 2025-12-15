@@ -1,7 +1,7 @@
 [project]
-name = "beads-linear-sync"
+name = "beads-azdo-sync"
 version = "0.1.0"
-description = "Bidirectional sync between Beads issue tracking and Linear"
+description = "Bidirectional sync between Beads issue tracking and Azure DevOps"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
@@ -13,7 +13,7 @@ maintainers = [
 ]
 keywords = [
     "beads",
-    "linear",
+    "azure-devops",
     "sync",
     "issue-tracking",
     "project-management",
@@ -48,15 +48,15 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Techify/beads-linear-sync"
-Repository = "https://github.com/Techify/beads-linear-sync"
-Documentation = "https://github.com/Techify/beads-linear-sync#readme"
-Issues = "https://github.com/Techify/beads-linear-sync/issues"
-Changelog = "https://github.com/Techify/beads-linear-sync/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/Techify/beads-azdo-sync"
+Repository = "https://github.com/Techify/beads-azdo-sync"
+Documentation = "https://github.com/Techify/beads-azdo-sync#readme"
+Issues = "https://github.com/Techify/beads-azdo-sync/issues"
+Changelog = "https://github.com/Techify/beads-azdo-sync/blob/main/CHANGELOG.md"
 
 [project.scripts]
-beads-linear-sync = "beads_linear_sync.cli:main"
-bls = "beads_linear_sync.cli:main"
+beads-azdo-sync = "beads_azdo_sync.cli:main"
+bas = "beads_azdo_sync.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -83,7 +83,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["beads_linear_sync"]
+known-first-party = ["beads_azdo_sync"]
 
 [tool.pyright]
 pythonVersion = "3.11"

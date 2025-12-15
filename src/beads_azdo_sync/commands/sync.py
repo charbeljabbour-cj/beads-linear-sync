@@ -9,8 +9,8 @@ Uses timestamp-based conflict resolution (last writer wins).
 
 from argparse import ArgumentParser, Namespace
 
-from beads_linear_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
-from beads_linear_sync.linear_client import LinearAPIError
+from beads_azdo_sync.exceptions import BeadsError, ConfigurationError, LinearSyncError
+from beads_azdo_sync.linear_client import LinearAPIError
 
 from .base import BaseCommand, add_common_arguments
 

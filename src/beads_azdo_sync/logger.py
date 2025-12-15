@@ -9,11 +9,11 @@ import sys
 from typing import Any
 
 
-def setup_logger(name: str = "beads_linear_sync", verbose: bool = False) -> logging.Logger:
+def setup_logger(name: str = "beads_azdo_sync", verbose: bool = False) -> logging.Logger:
     """Configure and return a logger for the package.
 
     Args:
-        name: Logger name (default: "beads_linear_sync")
+        name: Logger name (default: "beads_azdo_sync")
         verbose: If True, set log level to DEBUG; otherwise INFO
 
     Returns:
@@ -49,11 +49,11 @@ def setup_logger(name: str = "beads_linear_sync", verbose: bool = False) -> logg
     return logger
 
 
-def get_logger(name: str = "beads_linear_sync") -> logging.Logger:
+def get_logger(name: str = "beads_azdo_sync") -> logging.Logger:
     """Get an existing logger instance.
 
     Args:
-        name: Logger name (default: "beads_linear_sync")
+        name: Logger name (default: "beads_azdo_sync")
 
     Returns:
         Logger instance
@@ -80,7 +80,7 @@ class LoggerMixin:
             logger_name: Custom logger name (default: class name)
             verbose: Enable verbose logging
         """
-        name = logger_name or f"beads_linear_sync.{self.__class__.__name__}"
+        name = logger_name or f"beads_azdo_sync.{self.__class__.__name__}"
         self.logger = setup_logger(name, verbose)
 
 
@@ -95,7 +95,7 @@ def init_package_logger(verbose: bool = False) -> None:
         verbose: Enable verbose logging
     """
     global _default_logger
-    _default_logger = setup_logger("beads_linear_sync", verbose)
+    _default_logger = setup_logger("beads_azdo_sync", verbose)
 
 
 def debug(msg: str, *args: Any, **kwargs: Any) -> None:

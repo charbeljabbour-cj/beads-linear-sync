@@ -13,8 +13,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from beads_linear_sync import __version__
-from beads_linear_sync.commands import (
+from beads_azdo_sync import __version__
+from beads_azdo_sync.commands import (
     ConfigCommand,
     InitCommand,
     OnboardCommand,

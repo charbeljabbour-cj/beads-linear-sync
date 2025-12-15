@@ -13,7 +13,7 @@ import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
-from beads_linear_sync.config import (
+from beads_azdo_sync.config import (
     CONFIG_KEY_TO_ENV,
     CONFIG_SCHEMA,
     get_config,
