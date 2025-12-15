@@ -1,1 +1,1 @@
-"""Test suite for beads-linear-sync."""
+"""Test suite for beads-azdo-sync."""
