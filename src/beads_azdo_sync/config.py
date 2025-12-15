@@ -34,10 +34,16 @@ DEFAULT_PROJECT_CONFIG_FILE = ".beads/linear_sync.toml"
 
 # Environment variable mappings (env var -> config key)
 ENV_VAR_MAPPING: dict[str, str] = {
+    # Azure DevOps configuration
+    "AZURE_DEVOPS_PAT": "azure_devops_pat",
+    "AZURE_DEVOPS_ORG": "azure_devops_org",
+    "AZURE_DEVOPS_PROJECT": "azure_devops_project",
+    # Legacy Linear configuration (for migration)
     "LINEAR_API_KEY": "linear_api_key",
     "LINEAR_TEAM_ID": "linear_team_id",
     "LINEAR_TEAM_KEY": "linear_team_key",
     "LINEAR_PROJECT_ID": "linear_project_id",
+    # Common configuration
     "BEADS_JSONL_PATH": "beads_jsonl_path",
     "BEADS_SYNC_STATE_FILE": "sync_state_file",
     "BLS_SYNC_MODE": "sync_mode",
@@ -49,10 +55,16 @@ CONFIG_KEY_TO_ENV: dict[str, str] = {v: k for k, v in ENV_VAR_MAPPING.items()}
 
 # Valid configuration keys with their types
 CONFIG_SCHEMA: dict[str, type] = {
+    # Azure DevOps configuration
+    "azure_devops_pat": str,
+    "azure_devops_org": str,
+    "azure_devops_project": str,
+    # Legacy Linear configuration (for migration)
     "linear_api_key": str,
     "linear_team_id": str,
     "linear_team_key": str,
     "linear_project_id": str,
+    # Common configuration
     "beads_jsonl_path": str,
     "sync_state_file": str,
     "sync_mode": str,
@@ -225,6 +237,20 @@ class Config:
 
         return result
 
+    # Azure DevOps configuration getters
+    def get_azure_devops_pat(self) -> str | None:
+        """Get the Azure DevOps Personal Access Token."""
+        return self.get("azure_devops_pat")
+
+    def get_azure_devops_org(self) -> str | None:
+        """Get the Azure DevOps organization name."""
+        return self.get("azure_devops_org")
+
+    def get_azure_devops_project(self) -> str | None:
+        """Get the Azure DevOps project name."""
+        return self.get("azure_devops_project")
+
+    # Legacy Linear configuration getters (for migration)
     def get_linear_api_key(self) -> str | None:
         """Get the Linear API key."""
         return self.get("linear_api_key")
@@ -241,6 +267,7 @@ class Config:
         """Get the Linear project ID."""
         return self.get("linear_project_id")
 
+    # Common configuration getters
     def get_sync_mode(self) -> str:
         """Get the default sync mode."""
         return self.get("sync_mode", "push")
