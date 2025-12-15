@@ -1,10 +1,10 @@
-"""Init command: Initialize beads-linear-sync in a project.
+"""Init command: Initialize beads-azdo-sync in a project.
 
 This command provides an interactive setup wizard that:
-- Prompts for Linear API key and verifies it
-- Shows available Linear teams and lets user select one
-- Optionally shows projects and lets user select one
-- Saves configuration to .beads/linear_sync.toml
+- Prompts for Azure DevOps organization name and PAT token
+- Verifies credentials by fetching available projects
+- Shows available projects and lets user select one
+- Saves configuration to .beads/azdo_sync.toml
 - Sets up Claude Code hooks for automatic sync
 """
 
@@ -18,9 +18,9 @@ from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from typing import Any, cast
 
+from beads_azdo_sync.azure_devops_client import AzureDevOpsAPIError
 from beads_azdo_sync.config import DEFAULT_PROJECT_CONFIG_FILE, save_config
 from beads_azdo_sync.exceptions import ConfigurationError
-from beads_azdo_sync.linear_client import LinearAPIError, LinearClient
 from beads_azdo_sync.project import ProjectInfo, detect_project, find_beads_root
 from beads_azdo_sync.templates import SETTINGS_HOOK_ENTRY, get_hook_script, get_settings_json
 
@@ -28,36 +28,36 @@ from .base import BaseCommand
 
 
 class InitCommand(BaseCommand):
-    """Initialize beads-linear-sync in a project."""
+    """Initialize beads-azdo-sync in a project."""
 
     name = "init"
-    help = "Initialize beads-linear-sync with interactive setup"
-    description = """Initialize beads-linear-sync in a Beads project.
+    help = "Initialize beads-azdo-sync with interactive setup"
+    description = """Initialize beads-azdo-sync in a Beads project.
 
 Interactive setup wizard that:
-  - Prompts for your Linear API key and verifies it works
-  - Shows your Linear teams and lets you select one
-  - Optionally assigns issues to a specific project
-  - Saves configuration to .beads/linear_sync.toml
+  - Prompts for your Azure DevOps organization name
+  - Prompts for your Personal Access Token (PAT) and verifies it works
+  - Shows available Azure DevOps projects and lets you select one
+  - Saves configuration to .beads/azdo_sync.toml
   - Sets up Claude Code hooks for automatic sync
 
 The configuration is stored per-project, avoiding conflicts with
 your project's own .env file."""
     epilog = """Examples:
   # Interactive setup (recommended)
-  beads-linear-sync init
+  beads-azdo-sync init
 
   # Check current setup without making changes
-  beads-linear-sync init --check
+  beads-azdo-sync init --check
 
   # Re-initialize (reconfigure)
-  beads-linear-sync init --force
+  beads-azdo-sync init --force
 
   # Skip hooks installation (config only)
-  beads-linear-sync init --no-hooks
+  beads-azdo-sync init --no-hooks
 
   # Initialize in a specific directory
-  beads-linear-sync init --path /path/to/project"""
+  beads-azdo-sync init --path /path/to/project"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         """Add init-specific arguments."""
@@ -186,7 +186,7 @@ your project's own .env file."""
         else:
             warnings.append("Could not detect issues.jsonl path")
 
-        # Check project config (linear_sync.toml)
+        # Check project config (azdo_sync.toml)
         config_path = project.root / DEFAULT_PROJECT_CONFIG_FILE
         if config_path.exists():
             print(f"[OK] Config file: {config_path}")
@@ -196,21 +196,23 @@ your project's own .env file."""
 
                 with config_path.open("rb") as f:
                     config = tomllib.load(f)
-                if config.get("linear_api_key"):
-                    print("[OK] Linear API key configured")
+                if config.get("azure_devops_pat"):
+                    print("[OK] Azure DevOps PAT configured")
                 else:
-                    warnings.append("Linear API key not set in config")
-                if config.get("linear_team_id") or config.get("linear_team_key"):
-                    print("[OK] Linear team configured")
+                    warnings.append("Azure DevOps PAT not set in config")
+                if config.get("azure_devops_org"):
+                    print(f"[OK] Azure DevOps organization: {config.get('azure_devops_org')}")
                 else:
-                    warnings.append("Linear team not configured")
-                if config.get("linear_project_id"):
-                    print(f"[OK] Linear project: {config.get('linear_project_id')}")
+                    warnings.append("Azure DevOps organization not configured")
+                if config.get("azure_devops_project"):
+                    print(f"[OK] Azure DevOps project: {config.get('azure_devops_project')}")
+                else:
+                    warnings.append("Azure DevOps project not configured")
             except Exception as e:
                 warnings.append(f"Could not read config file: {e}")
         else:
             issues.append(f"Config file not found: {config_path}")
-            issues.append("Run 'beads-linear-sync init' to configure")
+            issues.append("Run 'beads-azdo-sync init' to configure")
 
         # Check .claude directory
         if project.claude_dir.is_dir():
@@ -254,9 +256,9 @@ your project's own .env file."""
         if env_file.exists():
             try:
                 content = env_file.read_text()
-                if "LINEAR_API_KEY" in content:
+                if "AZURE_DEVOPS_PAT" in content:
                     warnings.append(
-                        ".env file contains LINEAR_API_KEY (may conflict with project config)"
+                        ".env file contains AZURE_DEVOPS_PAT (may conflict with project config)"
                     )
             except Exception:
                 pass
@@ -276,7 +278,7 @@ your project's own .env file."""
             print("\nProject is NOT properly configured.")
             return 1
 
-        print("\nProject is properly configured for beads-linear-sync.")
+        print("\nProject is properly configured for beads-azdo-sync.")
         return 0
 
     def _interactive_setup(self, project: ProjectInfo, mode: str, install_hooks: bool) -> int:
@@ -292,92 +294,77 @@ your project's own .env file."""
         """
 
         print("\n" + "=" * 60)
-        print("  Beads-Linear-Sync Interactive Setup")
+        print("  Beads-Azure DevOps Sync Interactive Setup")
         print("=" * 60)
         print(f"\nProject: {project.root}")
-        print("\nThis wizard will configure your Linear integration.")
-        print("Configuration will be saved to: .beads/linear_sync.toml\n")
+        print("\nThis wizard will configure your Azure DevOps integration.")
+        print("Configuration will be saved to: .beads/azdo_sync.toml\n")
 
-        # Step 1: Get and verify API key (with retry)
+        # Step 1: Get organization name
         print("-" * 40)
-        print("Step 1: Linear API Key")
+        print("Step 1: Azure DevOps Organization")
         print("-" * 40)
-        print("\nGet your API key from: Linear -> Settings -> API -> Personal API keys")
+        print("\nEnter your Azure DevOps organization name.")
+        print("(This is the part after 'dev.azure.com/' in your Azure DevOps URL)")
+        print("Example: For 'https://dev.azure.com/mycompany', enter 'mycompany'")
+        print("Press Ctrl+C or enter empty value to cancel.\n")
+
+        org_name = self._prompt_text("Organization name")
+        if not org_name:
+            print("\nSetup cancelled.")
+            return 1
+
+        # Step 2: Get and verify PAT (with retry)
+        print("\n" + "-" * 40)
+        print("Step 2: Personal Access Token (PAT)")
+        print("-" * 40)
+        print("\nGet your PAT from: Azure DevOps -> User Settings -> Personal Access Tokens")
+        print("Required scopes: Work Items (Read & Write), Project and Team (Read)")
         print("(Input is hidden for security)")
-        print("Press Ctrl+C or enter empty key to cancel.\n")
+        print("Press Ctrl+C or enter empty value to cancel.\n")
 
-        client = None
+        projects_list: list[dict[str, Any]] = []
+        pat: str | None = None
         while True:
-            api_key = self._prompt_api_key()
-            if not api_key:
+            pat = self._prompt_pat()
+            if not pat:
                 print("\nSetup cancelled.")
                 return 1
 
-            # Verify API key
-            print("\nVerifying API key...")
+            # Verify PAT by fetching projects
+            print("\nVerifying credentials...")
             try:
-                # Create client with explicit API key (bypass config)
-                client = LinearClient(api_key=api_key, use_config=False)
-                viewer = client.verify_api_key()
-                print(f"  Authenticated as: {viewer['name']} ({viewer['email']})")
+                projects_list = self._fetch_projects(org_name, pat)
+                print(f"  Authenticated successfully! Found {len(projects_list)} projects.")
                 break  # Success - exit loop
-            except LinearAPIError as e:
-                print(f"\n  ERROR: Invalid API key - {e}")
-                print("  Please try again (or press Enter to cancel).\n")
+            except AzureDevOpsAPIError as e:
+                print(f"\n  ERROR: Authentication failed - {e}")
+                print("  Please check your organization name and PAT, then try again.\n")
 
-        # Step 2: Select team
+        # Step 3: Select project
         print("\n" + "-" * 40)
-        print("Step 2: Select Linear Team")
+        print("Step 3: Select Azure DevOps Project")
         print("-" * 40)
 
-        teams = client.get_teams()
-        if not teams:
-            print("\n  ERROR: No teams found. Make sure you have access to at least one team.")
-            client.close()
+        if not projects_list:
+            print("\n  ERROR: No projects found. Make sure you have access to at least one project.")
             return 1
 
-        print("\nAvailable teams:\n")
-        for i, team in enumerate(teams, 1):
-            print(f"  [{i}] {team['name']} ({team['key']})")
-
-        team_choice = self._prompt_choice("Select team", len(teams))
-        if team_choice is None:
-            print("\nTeam selection is required. Setup cancelled.")
-            client.close()
-            return 1
-
-        selected_team = teams[team_choice - 1]
-        print(f"\n  Selected: {selected_team['name']} ({selected_team['key']})")
-
-        # Step 3: Optionally select project
-        print("\n" + "-" * 40)
-        print("Step 3: Select Linear Project (Optional)")
-        print("-" * 40)
-
-        projects = client.get_projects(selected_team["id"])
-        selected_project_id: str | None = None
-
-        if projects:
-            print("\nAvailable projects:\n")
-            print("  [0] No project (sync to team backlog)")
-            for i, proj in enumerate(projects, 1):
+        print("\nAvailable projects:\n")
+        for i, proj in enumerate(projects_list, 1):
+            desc = proj.get("description", "")
+            if desc:
+                print(f"  [{i}] {proj['name']} - {desc[:50]}...")
+            else:
                 print(f"  [{i}] {proj['name']}")
 
-            project_choice = self._prompt_choice(
-                "Select project (0 for none)", len(projects), allow_zero=True
-            )
+        project_choice = self._prompt_choice("Select project", len(projects_list))
+        if project_choice is None:
+            print("\nProject selection is required. Setup cancelled.")
+            return 1
 
-            if project_choice and project_choice > 0:
-                selected_project = projects[project_choice - 1]
-                selected_project_id = selected_project["id"]
-                print(f"\n  Selected: {selected_project['name']}")
-            else:
-                print("\n  Selected: No project (team backlog)")
-        else:
-            print("\nNo active projects found in this team.")
-            print("Issues will be synced to the team backlog.")
-
-        client.close()
+        selected_project = projects_list[project_choice - 1]
+        print(f"\n  Selected: {selected_project['name']}")
 
         # Step 4: Save configuration
         print("\n" + "-" * 40)
@@ -385,14 +372,11 @@ your project's own .env file."""
         print("-" * 40)
 
         config_values: dict[str, Any] = {
-            "linear_api_key": api_key,
-            "linear_team_id": selected_team["id"],
-            "linear_team_key": selected_team["key"],
+            "azure_devops_org": org_name,
+            "azure_devops_pat": pat,
+            "azure_devops_project": selected_project["name"],
             "sync_mode": mode,
         }
-
-        if selected_project_id:
-            config_values["linear_project_id"] = selected_project_id
 
         config_path = project.root / DEFAULT_PROJECT_CONFIG_FILE
         save_config(config_values, config_path, merge=False)
@@ -415,29 +399,94 @@ your project's own .env file."""
         print("=" * 60)
         print(f"""
 Configuration:
-  Team:    {selected_team["name"]} ({selected_team["key"]})
-  Project: {selected_project_id or "None (team backlog)"}
-  Mode:    {mode}
-  Config:  {config_path}
+  Organization: {org_name}
+  Project:      {selected_project["name"]}
+  Mode:         {mode}
+  Config:       {config_path}
 
 Next steps:
-  1. Run 'bls status' to verify setup
-  2. Run 'bls push --dry-run' to preview sync
-  3. Run 'bls push' to sync issues to Linear
+  1. Run 'beads-azdo-sync status' to verify setup
+  2. Run 'beads-azdo-sync push --dry-run' to preview sync
+  3. Run 'beads-azdo-sync push' to sync issues to Azure DevOps
 """)
 
         return 0
 
-    def _prompt_api_key(self) -> str | None:
-        """Prompt for API key with hidden input.
+    def _fetch_projects(self, org_name: str, pat: str) -> list[dict[str, Any]]:
+        """Fetch projects from Azure DevOps to verify credentials.
+
+        Args:
+            org_name: Azure DevOps organization name
+            pat: Personal Access Token
 
         Returns:
-            API key or None if cancelled
+            List of projects
+
+        Raises:
+            AzureDevOpsAPIError: If fetch fails
+        """
+        import base64
+
+        import httpx
+
+        # Build auth header
+        credentials = f":{pat}"
+        encoded = base64.b64encode(credentials.encode()).decode()
+        auth_header = f"Basic {encoded}"
+
+        url = f"https://dev.azure.com/{org_name}/_apis/projects"
+        params = {"api-version": "7.1"}
+
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                response = client.get(
+                    url,
+                    params=params,
+                    headers={
+                        "Authorization": auth_header,
+                        "Accept": "application/json",
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+                return data.get("value", [])
+        except httpx.HTTPStatusError as e:
+            error_msg = e.response.text
+            try:
+                error_data = e.response.json()
+                if "message" in error_data:
+                    error_msg = error_data["message"]
+            except Exception:
+                pass
+            raise AzureDevOpsAPIError(error_msg, status_code=e.response.status_code) from e
+        except httpx.RequestError as e:
+            raise AzureDevOpsAPIError(f"Request failed: {e}") from e
+
+    def _prompt_text(self, prompt: str) -> str | None:
+        """Prompt for text input.
+
+        Args:
+            prompt: Prompt text
+
+        Returns:
+            Input text or None if cancelled
+        """
+        try:
+            value = input(f"{prompt}: ").strip()
+            return value if value else None
+        except (EOFError, KeyboardInterrupt):
+            return None
+
+    def _prompt_pat(self) -> str | None:
+        """Prompt for PAT with hidden input.
+
+        Returns:
+            PAT or None if cancelled
         """
         try:
             # Try getpass for hidden input
-            api_key = getpass.getpass("Enter Linear API key: ")
-            return api_key.strip() if api_key else None
+            pat = getpass.getpass("Enter Azure DevOps PAT: ")
+            return pat.strip() if pat else None
         except (EOFError, KeyboardInterrupt):
             return None
 
@@ -469,13 +518,13 @@ Next steps:
                 return None
 
     def _update_gitignore(self, beads_dir: Path) -> None:
-        """Ensure linear_sync.toml is in .gitignore (contains API key).
+        """Ensure azdo_sync.toml is in .gitignore (contains PAT).
 
         Args:
             beads_dir: Path to .beads directory
         """
         gitignore_path = beads_dir / ".gitignore"
-        entry = "linear_sync.toml"
+        entry = "azdo_sync.toml"
 
         # Check if already ignored
         if gitignore_path.exists():
@@ -484,10 +533,10 @@ Next steps:
                 return
             # Append
             with gitignore_path.open("a") as f:
-                f.write(f"\n# Contains API key - do not commit\n{entry}\n")
+                f.write(f"\n# Contains PAT - do not commit\n{entry}\n")
         else:
             # Create new
-            gitignore_path.write_text(f"# Contains API key - do not commit\n{entry}\n")
+            gitignore_path.write_text(f"# Contains PAT - do not commit\n{entry}\n")
 
         print(f"  Updated: {gitignore_path}")
 
