@@ -1,6 +1,6 @@
-# Beads-Linear Sync Integration Guide
+# Beads-Azure DevOps Sync Integration Guide
 
-This guide explains how to integrate the Beads-Linear sync tool with new or existing projects. The sync automatically pushes Beads issues to Linear after each Claude Code session.
+This guide explains how to integrate the Beads-Azure DevOps sync tool with new or existing projects. The sync automatically pushes Beads issues to Azure DevOps after each Claude Code session.
 
 ## Table of Contents
 
@@ -22,19 +22,22 @@ This guide explains how to integrate the Beads-Linear sync tool with new or exis
 2. **uv** - Fast Python package manager ([install guide](https://docs.astral.sh/uv/getting-started/installation/))
 3. **Beads CLI** - Local issue tracking (`bd` command)
 4. **Claude Code** - Anthropic's CLI tool
-5. **Linear account** - With API access
+5. **Azure DevOps account** - With API access
 
-### Linear API Key
+### Azure DevOps Personal Access Token (PAT)
 
-1. Go to [Linear Settings → API](https://linear.app/settings/api)
-2. Create a new **Personal API Key**
-3. Copy the key (starts with `lin_api_`)
+1. Go to Azure DevOps → User Settings → Personal Access Tokens
+2. Click **+ New Token**
+3. Set the following permissions:
+   - **Work Items**: Read, Write, & Manage
+   - **Project and Team**: Read
+4. Copy the generated PAT (it won't be shown again)
 
 ---
 
 ## Quick Start (New Project)
 
-For new projects, follow these steps to set up Beads-Linear sync from scratch.
+For new projects, follow these steps to set up Beads-Azure DevOps sync from scratch.
 
 ### Step 1: Initialize Beads
 
@@ -45,18 +48,18 @@ bd init
 
 This creates the `.beads/` directory with `metadata.json` and `issues.jsonl`.
 
-### Step 2: Clone or Install beads-linear-sync
+### Step 2: Clone or Install beads-azdo-sync
 
 **Option A: Clone as submodule (recommended for customization)**
 ```bash
-git submodule add https://github.com/your-org/beads-linear-sync.git tools/beads-linear-sync
-cd tools/beads-linear-sync
+git submodule add https://github.com/your-org/beads-azdo-sync.git tools/beads-azdo-sync
+cd tools/beads-azdo-sync
 uv sync
 ```
 
 **Option B: Install as dependency**
 ```bash
-uv add beads-linear-sync --dev
+uv add beads-azdo-sync --dev
 ```
 
 ### Step 3: Set Environment Variables
@@ -65,15 +68,15 @@ Add to your shell profile (`.bashrc`, `.zshrc`, etc.):
 
 **Option A: Interactive Setup (Recommended)**
 ```bash
-bls init
+beads-azdo-sync init
 ```
-This walks you through configuration interactively and saves to `.beads/linear_sync.toml`.
+This walks you through configuration interactively and saves to `.beads/azdo_sync.toml`.
 
 **Option B: Environment Variables**
 ```bash
-export LINEAR_API_KEY="lin_api_your_key_here"
-export LINEAR_TEAM_KEY="YOUR"  # Your team's short key (e.g., "ENG", "PROD")
-# Optional: export LINEAR_PROJECT_ID="project-uuid-here"
+export AZURE_DEVOPS_PAT="your-pat-here"
+export AZURE_DEVOPS_ORG="your-organization"  # e.g., "mycompany"
+export AZURE_DEVOPS_PROJECT="your-project"   # e.g., "MyProject"
 ```
 
 ### Step 4: Create Claude Hook Files
@@ -83,20 +86,25 @@ Create the directory structure:
 mkdir -p .claude/hooks
 ```
 
-**Create `.claude/hooks/beads_linear_sync.sh`:**
+**Create `.claude/hooks/beads_azdo_sync.sh`:**
 ```bash
 #!/bin/bash
-# Beads to Linear sync hook - runs after Claude Code sessions
+# Beads to Azure DevOps sync hook - runs after Claude Code sessions
 
 set -e
 
 log() {
-    echo "[beads-linear-sync] $1"
+    echo "[beads-azdo-sync] $1"
 }
 
-# Check for required environment variable
-if [ -z "$LINEAR_API_KEY" ]; then
-    log "Skipping sync: LINEAR_API_KEY not set"
+# Check for required environment variables
+if [ -z "$AZURE_DEVOPS_PAT" ]; then
+    log "Skipping sync: AZURE_DEVOPS_PAT not set"
+    exit 0
+fi
+
+if [ -z "$AZURE_DEVOPS_ORG" ] || [ -z "$AZURE_DEVOPS_PROJECT" ]; then
+    log "Skipping sync: AZURE_DEVOPS_ORG or AZURE_DEVOPS_PROJECT not set"
     exit 0
 fi
 
@@ -120,19 +128,19 @@ if [ ! -f ".beads/issues.jsonl" ]; then
 fi
 
 # Run the sync (adjust path based on your installation)
-log "Starting Beads → Linear sync..."
+log "Starting Beads → Azure DevOps sync..."
 
 # Option A: If installed as submodule
-if [ -d "tools/beads-linear-sync" ]; then
-    cd tools/beads-linear-sync
-    if uv run python -m beads_linear_sync.cli --mode push --beads-jsonl "$REPO_ROOT/.beads/issues.jsonl"; then
+if [ -d "tools/beads-azdo-sync" ]; then
+    cd tools/beads-azdo-sync
+    if uv run python -m beads_azdo_sync.cli push --beads-jsonl "$REPO_ROOT/.beads/issues.jsonl"; then
         log "Sync completed successfully"
     else
         log "Sync failed (non-fatal)"
     fi
     cd "$REPO_ROOT"
 # Option B: If installed as package
-elif uv run python -m beads_linear_sync.cli --mode push 2>/dev/null; then
+elif uv run beads-azdo-sync push 2>/dev/null; then
     log "Sync completed successfully"
 else
     log "Sync not available or failed (non-fatal)"
@@ -144,7 +152,7 @@ exit 0
 
 Make it executable:
 ```bash
-chmod +x .claude/hooks/beads_linear_sync.sh
+chmod +x .claude/hooks/beads_azdo_sync.sh
 ```
 
 **Create `.claude/settings.local.json`:**
@@ -157,7 +165,7 @@ chmod +x .claude/hooks/beads_linear_sync.sh
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/beads_linear_sync.sh"
+            "command": "bash .claude/hooks/beads_azdo_sync.sh"
           }
         ]
       }
@@ -170,12 +178,12 @@ chmod +x .claude/hooks/beads_linear_sync.sh
 
 ```bash
 # Create a test issue
-bd create "Test issue for Linear sync" -t task
+bd create "Test issue for Azure DevOps sync" -t task
 
 # Run sync manually
-bash .claude/hooks/beads_linear_sync.sh
+bash .claude/hooks/beads_azdo_sync.sh
 
-# Check Linear - you should see the issue!
+# Check Azure DevOps - you should see the work item!
 ```
 
 ---
@@ -196,55 +204,56 @@ ls -la .beads/
 # beads.db (or similar)
 ```
 
-### Step 2: Add beads-linear-sync
+### Step 2: Add beads-azdo-sync
 
 Choose one of these methods:
 
 **Method A: Git Submodule**
 ```bash
-git submodule add https://github.com/your-org/beads-linear-sync.git tools/beads-linear-sync
-cd tools/beads-linear-sync && uv sync && cd ../..
+git submodule add https://github.com/your-org/beads-azdo-sync.git tools/beads-azdo-sync
+cd tools/beads-azdo-sync && uv sync && cd ../..
 ```
 
 **Method B: Copy Files**
 
-Copy the `src/beads_linear_sync/` directory to your project:
+Copy the `src/beads_azdo_sync/` directory to your project:
 ```bash
-cp -r /path/to/beads-linear-sync/src/beads_linear_sync/ ./lib/beads_linear_sync/
+cp -r /path/to/beads-azdo-sync/src/beads_azdo_sync/ ./lib/beads_azdo_sync/
 ```
 
 **Method C: pip/uv Install**
 ```bash
-uv add beads-linear-sync --dev
+uv add beads-azdo-sync --dev
 # or
-pip install beads-linear-sync
+pip install beads-azdo-sync
 ```
 
 ### Step 3: Configure Environment
 
 Add to your environment:
 ```bash
-export LINEAR_API_KEY="lin_api_..."
-export LINEAR_TEAM_KEY="YOUR"  # or LINEAR_TEAM_ID="uuid"
+export AZURE_DEVOPS_PAT="your-pat-here"
+export AZURE_DEVOPS_ORG="your-organization"
+export AZURE_DEVOPS_PROJECT="your-project"
 ```
 
 ### Step 4: Add Hook Files
 
-Create `.claude/hooks/beads_linear_sync.sh` and `.claude/settings.local.json` as shown in [Step 4 of Quick Start](#step-4-create-claude-hook-files).
+Create `.claude/hooks/beads_azdo_sync.sh` and `.claude/settings.local.json` as shown in [Step 4 of Quick Start](#step-4-create-claude-hook-files).
 
 ### Step 5: Initial Sync
 
-Run the first sync to push existing issues to Linear:
+Run the first sync to push existing issues to Azure DevOps:
 
 ```bash
 # Dry-run first to see what will be synced
-uv run python -m beads_linear_sync.cli --mode push --dry-run
+uv run beads-azdo-sync push --dry-run
 
 # If it looks good, run the actual sync
-uv run python -m beads_linear_sync.cli --mode push
+uv run beads-azdo-sync push
 ```
 
-Existing Beads issues will be created in Linear, and `external_ref` fields will be set automatically.
+Existing Beads issues will be created as Azure DevOps work items, and `external_ref` fields will be set automatically.
 
 ---
 
@@ -254,39 +263,40 @@ Existing Beads issues will be created in Linear, and `external_ref` fields will 
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `LINEAR_API_KEY` | Yes | Linear personal API key |
-| `LINEAR_TEAM_ID` | One of these | Linear team UUID |
-| `LINEAR_TEAM_KEY` | One of these | Linear team short key (e.g., "ENG") |
-| `LINEAR_PROJECT_ID` | No | Assign issues to a specific project |
+| `AZURE_DEVOPS_PAT` | Yes | Azure DevOps Personal Access Token |
+| `AZURE_DEVOPS_ORG` | Yes | Azure DevOps organization name |
+| `AZURE_DEVOPS_PROJECT` | Yes | Azure DevOps project name |
+| `BEADS_JSONL_PATH` | No | Custom path to issues.jsonl |
+| `BEADS_SYNC_STATE_FILE` | No | Custom path to sync state file |
 
 ### Status Mapping
 
-Beads statuses map to Linear states:
+Beads statuses map to Azure DevOps states:
 
-| Beads Status | Linear State |
-|--------------|--------------|
-| `open` | Backlog (or Todo) |
-| `in_progress` | In Progress |
-| `blocked` | Backlog |
-| `closed` | Done (or Completed) |
+| Beads Status | Azure DevOps State |
+|--------------|-------------------|
+| `open` | New |
+| `in_progress` | Active |
+| `blocked` | New |
+| `closed` | Closed |
 
-Linear states map back to Beads:
+Azure DevOps states map back to Beads:
 
-| Linear State | Beads Status |
-|--------------|--------------|
-| Backlog, Todo, Triage | `open` |
-| In Progress, In Review | `in_progress` |
-| Done, Completed, Canceled | `closed` |
+| Azure DevOps State | Beads Status |
+|-------------------|--------------|
+| New, Proposed | `open` |
+| Active, Committed, In Progress | `in_progress` |
+| Resolved, Closed, Done, Completed | `closed` |
 
 ### Priority Mapping
 
-| Beads Priority | Linear Priority |
-|----------------|-----------------|
-| 0 (Critical) | 1 (Urgent) |
-| 1 (High) | 2 (High) |
-| 2 (Medium) | 3 (Medium) |
-| 3 (Low) | 4 (Low) |
-| 4 (Backlog) | 0 (No priority) |
+| Beads Priority | Azure DevOps Priority |
+|----------------|-----------------------|
+| 0 (Critical) | 1 |
+| 1 (High) | 2 |
+| 2 (Medium) | 3 |
+| 3 (Low) | 4 |
+| 4 (Backlog) | 4 |
 
 ---
 
@@ -299,38 +309,42 @@ With the Claude Code hook configured, sync runs automatically after each session
 ### Manual Sync
 
 ```bash
-# One-way push (Beads → Linear)
-uv run python -m beads_linear_sync.cli --mode push
+# One-way push (Beads → Azure DevOps)
+uv run beads-azdo-sync push
 
-# Two-way sync (Linear → Beads, then Beads → Linear)
-uv run python -m beads_linear_sync.cli --mode pull-push
+# Two-way sync (Azure DevOps → Beads, then Beads → Azure DevOps)
+uv run beads-azdo-sync sync
 
 # Dry-run (see what would change)
-uv run python -m beads_linear_sync.cli --mode push --dry-run
+uv run beads-azdo-sync push --dry-run
 
 # Verbose output
-uv run python -m beads_linear_sync.cli --mode push -v
+uv run beads-azdo-sync push -v
 ```
 
 ### CLI Options
 
 ```
-beads-linear-sync --mode <push|pull-push> [options]
+beads-azdo-sync <push|sync> [options]
+
+Commands:
+  push            One-way sync: Beads → Azure DevOps
+  sync            Two-way sync: Azure DevOps ↔ Beads
+  init            Interactive configuration setup
 
 Options:
-  --mode          Sync mode: 'push' or 'pull-push' (required)
   --beads-jsonl   Path to issues.jsonl (auto-detected if not specified)
-  --state-file    Path to sync state file (default: .beads/linear_sync_state.json)
+  --state-file    Path to sync state file (default: .beads/azdo_sync_state.json)
   --dry-run       Show what would be synced without making changes
   -v, --verbose   Enable verbose output
 ```
 
 ### Sync State
 
-The sync tracks state in `.beads/linear_sync_state.json`:
+The sync tracks state in `.beads/azdo_sync_state.json`:
 - Last sync timestamp
 - Content hashes for change detection
-- Beads-to-Linear ID mappings
+- Beads-to-Azure DevOps ID mappings
 
 This file should be committed to git for consistent sync across machines.
 
@@ -338,27 +352,27 @@ This file should be committed to git for consistent sync across machines.
 
 ## Troubleshooting
 
-### "LINEAR_API_KEY not set"
+### "AZURE_DEVOPS_PAT not set"
 
 Run the interactive setup to configure:
 ```bash
-bls init
+beads-azdo-sync init
 ```
 
-Or ensure the environment variable is exported:
+Or ensure the environment variables are exported:
 ```bash
-echo $LINEAR_API_KEY  # Should show your key
+echo $AZURE_DEVOPS_PAT         # Should show your PAT
+echo $AZURE_DEVOPS_ORG         # Should show your organization
+echo $AZURE_DEVOPS_PROJECT     # Should show your project
 ```
 
-### "Team not found"
+### "Organization or Project not found"
 
-Verify your team key/ID:
+Verify your organization and project names:
 ```bash
-# List your teams via Linear API
-curl -H "Authorization: $LINEAR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"query": "{ teams { nodes { id key name } } }"}' \
-  https://api.linear.app/graphql
+# Test Azure DevOps connection
+curl -u ":$AZURE_DEVOPS_PAT" \
+  "https://dev.azure.com/$AZURE_DEVOPS_ORG/_apis/projects?api-version=7.1"
 ```
 
 ### "Could not auto-detect Beads JSONL path"
@@ -371,15 +385,15 @@ Ensure `.beads/metadata.json` exists and contains `jsonl_export`:
 }
 ```
 
-### Sync runs but nothing appears in Linear
+### Sync runs but nothing appears in Azure DevOps
 
-1. Check for errors in verbose mode: `--mode push -v`
-2. Verify API key has write permissions
-3. Check Linear team/project settings
+1. Check for errors in verbose mode: `push -v`
+2. Verify PAT has Work Items (Read, Write, & Manage) permissions
+3. Check Azure DevOps project settings and work item process
 
-### Duplicate issues in Linear
+### Duplicate work items in Azure DevOps
 
-If issues are duplicated, the `external_ref` mapping may be missing. Check:
+If work items are duplicated, the `external_ref` mapping may be missing. Check:
 ```bash
 # View an issue's external_ref
 bd show <issue-id>
@@ -389,7 +403,7 @@ If `external_ref` is empty after sync, there may be a write permission issue wit
 
 ### Conflict Resolution Issues
 
-For two-way sync (`--mode pull-push`), conflicts are resolved by "last writer wins" based on `updated_at` timestamps. If timestamps are equal, Beads wins.
+For two-way sync (`sync` command), conflicts are resolved by "last writer wins" based on `updated_at` timestamps. If timestamps are equal, Beads wins.
 
 ---
 
@@ -402,7 +416,7 @@ For more complex setups, customize the hook script:
 ```bash
 #!/bin/bash
 # Custom hook with additional features
-# Config is loaded from .beads/linear_sync.toml (run 'bls init' to configure)
+# Config is loaded from .beads/azdo_sync.toml (run 'beads-azdo-sync init' to configure)
 
 # Skip sync for certain branches
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
@@ -412,19 +426,19 @@ if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]]; then
 fi
 
 # Run sync with custom options
-bls push --state-file .beads/sync_state.json -v
+beads-azdo-sync push --state-file .beads/sync_state.json -v
 ```
 
-### Multiple Linear Teams
+### Multiple Azure DevOps Projects
 
-For monorepos with multiple teams, create separate hook scripts:
+For monorepos with multiple projects, create separate hook scripts:
 
 ```bash
 # .claude/hooks/sync_frontend.sh
-LINEAR_TEAM_KEY="FE" uv run python -m beads_linear_sync.cli --mode push
+AZURE_DEVOPS_PROJECT="FrontendProject" uv run beads-azdo-sync push
 
 # .claude/hooks/sync_backend.sh
-LINEAR_TEAM_KEY="BE" uv run python -m beads_linear_sync.cli --mode push
+AZURE_DEVOPS_PROJECT="BackendProject" uv run beads-azdo-sync push
 ```
 
 ### Scheduled Sync
@@ -433,7 +447,7 @@ For CI/CD or cron-based sync:
 
 ```yaml
 # .github/workflows/sync.yml
-name: Beads-Linear Sync
+name: Beads-Azure DevOps Sync
 on:
   schedule:
     - cron: '0 */6 * * *'  # Every 6 hours
@@ -446,20 +460,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
       - run: uv sync
-      - run: uv run python -m beads_linear_sync.cli --mode pull-push
+      - run: uv run beads-azdo-sync sync
         env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-          LINEAR_TEAM_KEY: ${{ secrets.LINEAR_TEAM_KEY }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+          AZURE_DEVOPS_ORG: ${{ secrets.AZURE_DEVOPS_ORG }}
+          AZURE_DEVOPS_PROJECT: ${{ secrets.AZURE_DEVOPS_PROJECT }}
 ```
 
 ### Extending Status Mapping
 
-To customize status mapping, modify `src/beads_linear_sync/status_mapping.py`:
+To customize status mapping, modify `src/beads_azdo_sync/status_mapping.py`:
 
 ```python
 # Add custom mappings
-BEADS_TO_LINEAR_STATE["custom_status"] = "Custom State"
-LINEAR_TO_BEADS_STATUS["Custom State"] = "custom_status"
+BEADS_TO_AZDO_STATE["custom_status"] = "Custom State"
+AZDO_TO_BEADS_STATUS["Custom State"] = "custom_status"
 ```
 
 ---
@@ -474,13 +489,13 @@ your-project/
 │   ├── metadata.json          # Beads configuration
 │   ├── issues.jsonl           # Issue data
 │   ├── beads.db              # Beads database
-│   └── linear_sync_state.json # Sync state (created after first sync)
+│   └── azdo_sync_state.json  # Sync state (created after first sync)
 ├── .claude/
 │   ├── hooks/
-│   │   └── beads_linear_sync.sh  # Hook script
+│   │   └── beads_azdo_sync.sh    # Hook script
 │   └── settings.local.json       # Hook configuration
 ├── tools/
-│   └── beads-linear-sync/        # (if using submodule)
+│   └── beads-azdo-sync/          # (if using submodule)
 └── ...
 ```
 
