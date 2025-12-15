@@ -1,18 +1,18 @@
 # Development Guide
 
-This document explains how beads-linear-sync works internally and how to test it.
+This document explains how beads-azdo-sync works internally and how to test it.
 
 ## Architecture Overview
 
 ```
-beads-linear-sync/
-├── src/beads_linear_sync/
+beads-azdo-sync/
+├── src/beads_azdo_sync/
 │   ├── __init__.py           # Package version
 │   ├── cli.py                # CLI dispatcher with subcommand routing
 │   ├── commands/             # Subcommand implementations
 │   │   ├── base.py           # BaseCommand class and shared utilities
-│   │   ├── push.py           # Beads → Linear sync
-│   │   ├── pull.py           # Linear → Beads sync
+│   │   ├── push.py           # Beads → Azure DevOps sync
+│   │   ├── pull.py           # Azure DevOps → Beads sync
 │   │   ├── sync.py           # Two-way sync (pull then push)
 │   │   ├── status.py         # Show sync status
 │   │   ├── init.py           # Initialize hooks in a project
@@ -21,7 +21,7 @@ beads-linear-sync/
 │   ├── project.py            # Project detection (.beads/ finder)
 │   ├── templates.py          # Hook script templates
 │   ├── beads_store.py        # Beads JSONL read/write
-│   ├── linear_client.py      # Linear GraphQL API client
+│   ├── azdo_client.py        # Azure DevOps REST API client
 │   ├── sync_engine.py        # Core sync logic
 │   ├── sync_state.py         # Sync state persistence
 │   ├── mapper.py             # Status/field mapping
@@ -39,45 +39,45 @@ beads-linear-sync/
 Configuration is loaded from three sources (highest to lowest priority):
 
 ```
-1. Environment variables (LINEAR_API_KEY, LINEAR_TEAM_ID, etc.)
-2. Project config (.beads/linear_sync.toml)
-3. Global config (~/.config/beads-linear-sync/config.toml)
+1. Environment variables (AZURE_DEVOPS_PAT, AZURE_DEVOPS_ORG, AZURE_DEVOPS_PROJECT)
+2. Project config (.beads/azdo_sync.toml)
+3. Global config (~/.config/beads-azdo-sync/config.toml)
 ```
 
 The `Config` class in `config.py` handles this hierarchy:
 
 ```python
-from beads_linear_sync.config import get_config
+from beads_azdo_sync.config import get_config
 
 config = get_config()
-api_key = config.get_linear_api_key()  # Checks env → project → global
+pat = config.get_azure_devops_pat()  # Checks env → project → global
 ```
 
 ### 2. Sync Flow
 
-#### Push (Beads → Linear)
+#### Push (Beads → Azure DevOps)
 
 ```
 1. Load Beads issues from .beads/issues.jsonl
-2. Load sync state from .beads/linear_sync_state.json
+2. Load sync state from .beads/azdo_sync_state.json
 3. For each Beads issue:
    a. Check if already linked (has external_ref)
    b. If linked: check if content changed (hash comparison)
-   c. If new: create Linear issue
-   d. If changed: update Linear issue
+   c. If new: create Azure DevOps work item
+   d. If changed: update Azure DevOps work item
 4. Write external_ref back to Beads
 5. Save sync state with new hashes
 ```
 
-#### Pull (Linear → Beads)
+#### Pull (Azure DevOps → Beads)
 
 ```
 1. Load sync state to get last pull timestamp
-2. Fetch Linear issues updated since last pull
-3. For each Linear issue:
+2. Fetch Azure DevOps work items updated since last pull
+3. For each Azure DevOps work item:
    a. Find corresponding Beads issue by external_ref
    b. Compare timestamps (last writer wins)
-   c. If Linear is newer: update Beads issue
+   c. If Azure DevOps is newer: update Beads issue
 4. Save sync state with new timestamp
 ```
 
@@ -100,15 +100,15 @@ Hashes are computed from issue content to detect changes without timestamps.
 
 ### 4. Status Mapping
 
-Beads and Linear use different status names:
+Beads and Azure DevOps use different status names:
 
-| Beads Status | Linear State |
-|--------------|--------------|
-| `open` | Backlog |
-| `in_progress` | In Progress |
-| `done` | Done |
-| `blocked` | Backlog |
-| `cancelled` | Canceled |
+| Beads Status | Azure DevOps State |
+|--------------|-------------------|
+| `open` | New |
+| `in_progress` | Active |
+| `done` | Closed |
+| `blocked` | New |
+| `cancelled` | Removed |
 
 The `mapper.py` module handles bidirectional conversion.
 
@@ -164,7 +164,7 @@ uv run pyright
 ```
 tests/
 ├── test_beads_store.py      # Beads JSONL operations
-├── test_linear_client.py    # Linear API client (mocked)
+├── test_azdo_client.py      # Azure DevOps API client (mocked)
 ├── test_sync_engine.py      # Core sync logic
 ├── test_sync_state.py       # State persistence
 ├── test_mapper.py           # Status mapping
@@ -179,21 +179,21 @@ Tests use pytest fixtures for common setup:
 
 ```python
 import pytest
-from beads_linear_sync.sync_engine import SyncEngine
+from beads_azdo_sync.sync_engine import SyncEngine
 
 @pytest.fixture
-def mock_linear_client(mocker):
-    """Create a mocked Linear client."""
+def mock_azdo_client(mocker):
+    """Create a mocked Azure DevOps client."""
     client = mocker.MagicMock()
-    client.get_workflow_states.return_value = {
-        "Backlog": "state-1",
-        "In Progress": "state-2",
-        "Done": "state-3",
+    client.get_work_item_states.return_value = {
+        "New": "state-1",
+        "Active": "state-2",
+        "Closed": "state-3",
     }
     return client
 
-def test_push_creates_issue(mock_linear_client, tmp_path):
-    """Test that push creates a new Linear issue."""
+def test_push_creates_issue(mock_azdo_client, tmp_path):
+    """Test that push creates a new Azure DevOps work item."""
     # Setup
     beads_jsonl = tmp_path / "issues.jsonl"
     beads_jsonl.write_text('{"id": "beads-123", "title": "Test"}\n')
@@ -201,67 +201,67 @@ def test_push_creates_issue(mock_linear_client, tmp_path):
     # Execute
     engine = SyncEngine(
         beads_jsonl=beads_jsonl,
-        linear_client=mock_linear_client,
+        azdo_client=mock_azdo_client,
     )
     result = engine.push()
 
     # Verify
     assert result.created == 1
-    mock_linear_client.create_issue.assert_called_once()
+    mock_azdo_client.create_work_item.assert_called_once()
 ```
 
 ## Manual Testing
 
-### Testing Without Linear API
+### Testing Without Azure DevOps API
 
-For local testing without a real Linear account:
+For local testing without a real Azure DevOps account:
 
 ```bash
 # Use dry-run mode
-beads-linear-sync push --dry-run
+beads-azdo-sync push --dry-run
 
 # Check status (no API calls)
-beads-linear-sync status
+beads-azdo-sync status
 
 # Test configuration
-beads-linear-sync config list
-beads-linear-sync config keys
+beads-azdo-sync config list
+beads-azdo-sync config keys
 ```
 
-### Testing With Linear API
+### Testing With Azure DevOps API
 
-1. **Get a Linear API key:**
-   - Go to Linear → Settings → API → Personal API keys
-   - Create a new key
+1. **Get an Azure DevOps Personal Access Token (PAT):**
+   - Go to Azure DevOps → User Settings → Personal Access Tokens
+   - Create a new token with Work Items (Read & Write) permissions
 
 2. **Configure using interactive setup (recommended):**
    ```bash
    cd your-project-with-beads
-   bls init
+   beads-azdo-sync init
    ```
    This will:
-   - Prompt for your API key (hidden input)
+   - Prompt for your PAT (hidden input)
    - Verify it works
-   - Show your teams and let you select one
-   - Optionally select a project
-   - Save config to `.beads/linear_sync.toml`
+   - Prompt for organization and project names
+   - Save config to `.beads/azdo_sync.toml`
 
 3. **Or configure manually:**
    ```bash
-   bls config set linear_api_key YOUR_KEY --global
-   bls config set linear_team_key YOUR_TEAM
+   beads-azdo-sync config set azure_devops_pat YOUR_PAT --global
+   beads-azdo-sync config set azure_devops_org YOUR_ORG
+   beads-azdo-sync config set azure_devops_project YOUR_PROJECT
    ```
 
 4. **Test sync:**
    ```bash
    # Check current status
-   bls status
+   beads-azdo-sync status
 
    # Dry-run to preview changes
-   bls push --dry-run
+   beads-azdo-sync push --dry-run
 
-   # Actually push (creates issues in Linear)
-   bls push
+   # Actually push (creates work items in Azure DevOps)
+   beads-azdo-sync push
    ```
 
 ### Testing the Init Command
@@ -274,43 +274,42 @@ mkdir .beads
 echo '{"id": "test-1", "title": "Test Issue"}' > .beads/issues.jsonl
 
 # Test init check (should show issues)
-bls init --check
+beads-azdo-sync init --check
 
 # Run interactive init
-bls init
-# - Enter your API key when prompted
-# - Select a team from the list
-# - Optionally select a project
-# - Config is saved to .beads/linear_sync.toml
+beads-azdo-sync init
+# - Enter your PAT when prompted
+# - Enter organization name
+# - Enter project name
+# - Config is saved to .beads/azdo_sync.toml
 
 # Verify files created
-cat .beads/linear_sync.toml    # API key, team, project
-cat .beads/.gitignore          # Should include linear_sync.toml
+cat .beads/azdo_sync.toml      # PAT, org, project
+cat .beads/.gitignore          # Should include azdo_sync.toml
 ls -la .claude/hooks/          # Hook script
 cat .claude/settings.local.json # Hook config
 
 # Test reconfiguration
-bls init --force
+beads-azdo-sync init --force
 
 # Test without hooks
-bls init --force --no-hooks
+beads-azdo-sync init --force --no-hooks
 ```
 
 ### Testing Installation Methods
 
 ```bash
 # Test with uv (development)
-uv run beads-linear-sync --version
-uv run bls --version
+uv run beads-azdo-sync --version
 
 # Build and test locally
 uv build
-pip install dist/beads_linear_sync-0.1.0-py3-none-any.whl
-beads-linear-sync --version
+pip install dist/beads_azdo_sync-0.1.0-py3-none-any.whl
+beads-azdo-sync --version
 
 # Test with pipx (isolated)
-pipx install dist/beads_linear_sync-0.1.0-py3-none-any.whl
-bls --version
+pipx install dist/beads_azdo_sync-0.1.0-py3-none-any.whl
+beads-azdo-sync --version
 ```
 
 ## Debugging
@@ -318,33 +317,34 @@ bls --version
 ### Enable Verbose Logging
 
 ```bash
-beads-linear-sync push --verbose
+beads-azdo-sync push --verbose
 ```
 
 ### Check Configuration Sources
 
 ```bash
 # See where each config value comes from
-beads-linear-sync config list
+beads-azdo-sync config list
 
 # Output shows source for each value:
-# linear_api_key: lin_...xyz (from global)
-# linear_team_key: ENG (from project)
+# azure_devops_pat: ***...xyz (from global)
+# azure_devops_org: MyOrg (from project)
+# azure_devops_project: MyProject (from project)
 ```
 
 ### Inspect Sync State
 
 ```bash
-cat .beads/linear_sync_state.json | python -m json.tool
+cat .beads/azdo_sync_state.json | python -m json.tool
 ```
 
-### Test Linear API Connection
+### Test Azure DevOps API Connection
 
 ```python
-from beads_linear_sync.linear_client import LinearClient
+from beads_azdo_sync.azdo_client import AzureDevOpsClient
 
-client = LinearClient()
-states = client.get_workflow_states()
+client = AzureDevOpsClient()
+states = client.get_work_item_states()
 print(states)  # Should print state name → ID mapping
 ```
 
@@ -381,17 +381,17 @@ The release workflow will automatically:
 
 ## Common Issues
 
-### "Linear API key not provided"
+### "Azure DevOps PAT not provided"
 
 ```bash
 # Use interactive setup (recommended)
-bls init
+beads-azdo-sync init
 
 # Or set via environment
-export LINEAR_API_KEY=lin_api_...
+export AZURE_DEVOPS_PAT=your_pat_here
 
 # Or via config
-bls config set linear_api_key YOUR_KEY --global
+beads-azdo-sync config set azure_devops_pat YOUR_PAT --global
 ```
 
 ### "Could not auto-detect Beads JSONL path"
@@ -399,12 +399,17 @@ bls config set linear_api_key YOUR_KEY --global
 Make sure you're in a directory with `.beads/` or specify the path:
 
 ```bash
-beads-linear-sync push --beads-jsonl /path/to/.beads/issues.jsonl
+beads-azdo-sync push --beads-jsonl /path/to/.beads/issues.jsonl
 ```
 
-### "Team with key 'X' not found"
+### "Organization or project not configured"
 
-Verify your team key in Linear (Settings → Teams) and ensure your API key has access to that team.
+Verify your Azure DevOps organization and project names:
+
+```bash
+beads-azdo-sync config set azure_devops_org YOUR_ORG
+beads-azdo-sync config set azure_devops_project YOUR_PROJECT
+```
 
 ### Tests Failing with Import Errors
 
