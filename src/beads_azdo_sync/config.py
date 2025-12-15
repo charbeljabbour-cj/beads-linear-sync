@@ -37,11 +37,6 @@ ENV_VAR_MAPPING: dict[str, str] = {
     "AZURE_DEVOPS_PAT": "azure_devops_pat",
     "AZURE_DEVOPS_ORG": "azure_devops_org",
     "AZURE_DEVOPS_PROJECT": "azure_devops_project",
-    # Legacy Linear configuration (for migration)
-    "LINEAR_API_KEY": "linear_api_key",
-    "LINEAR_TEAM_ID": "linear_team_id",
-    "LINEAR_TEAM_KEY": "linear_team_key",
-    "LINEAR_PROJECT_ID": "linear_project_id",
     # Common configuration
     "BEADS_JSONL_PATH": "beads_jsonl_path",
     "BEADS_SYNC_STATE_FILE": "sync_state_file",
@@ -58,11 +53,6 @@ CONFIG_SCHEMA: dict[str, type] = {
     "azure_devops_pat": str,
     "azure_devops_org": str,
     "azure_devops_project": str,
-    # Legacy Linear configuration (for migration)
-    "linear_api_key": str,
-    "linear_team_id": str,
-    "linear_team_key": str,
-    "linear_project_id": str,
     # Common configuration
     "beads_jsonl_path": str,
     "sync_state_file": str,
@@ -248,23 +238,6 @@ class Config:
     def get_azure_devops_project(self) -> str | None:
         """Get the Azure DevOps project name."""
         return self.get("azure_devops_project")
-
-    # Legacy Linear configuration getters (for migration)
-    def get_linear_api_key(self) -> str | None:
-        """Get the Linear API key."""
-        return self.get("linear_api_key")
-
-    def get_linear_team_id(self) -> str | None:
-        """Get the Linear team ID."""
-        return self.get("linear_team_id")
-
-    def get_linear_team_key(self) -> str | None:
-        """Get the Linear team key."""
-        return self.get("linear_team_key")
-
-    def get_linear_project_id(self) -> str | None:
-        """Get the Linear project ID."""
-        return self.get("linear_project_id")
 
     # Common configuration getters
     def get_sync_mode(self) -> str:

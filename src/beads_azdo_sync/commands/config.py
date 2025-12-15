@@ -1,4 +1,4 @@
-"""Config command: Manage beads-linear-sync configuration.
+"""Config command: Manage beads-azdo-sync configuration.
 
 This command provides subcommands for managing configuration:
 - config get KEY: Get a configuration value
@@ -24,16 +24,16 @@ from .base import BaseCommand
 
 
 class ConfigCommand(BaseCommand):
-    """Manage beads-linear-sync configuration."""
+    """Manage beads-azdo-sync configuration."""
 
     name = "config"
     help = "Manage configuration settings"
-    description = """Manage beads-linear-sync configuration.
+    description = """Manage beads-azdo-sync configuration.
 
 Configuration is loaded from multiple sources with priority:
   1. Environment variables (highest)
-  2. Project config (.beads/linear_sync.toml)
-  3. Global config (~/.config/beads-linear-sync/config.toml)
+  2. Project config (.beads/azdo_sync.toml)
+  3. Global config (~/.config/beads-azdo-sync/config.toml)
 
 Subcommands:
   get KEY      - Get a configuration value
@@ -43,22 +43,22 @@ Subcommands:
   keys         - List available configuration keys"""
     epilog = """Examples:
   # List all configuration
-  beads-linear-sync config list
+  beads-azdo-sync config list
 
-  # Get Linear API key (masked)
-  beads-linear-sync config get linear_api_key
+  # Get Azure DevOps PAT (masked)
+  beads-azdo-sync config get azure_devops_pat
 
-  # Set Linear team key in project config
-  beads-linear-sync config set linear_team_key ENG
+  # Set Azure DevOps organization in project config
+  beads-azdo-sync config set azure_devops_org YOUR_ORG
 
-  # Set API key in global config
-  beads-linear-sync config set linear_api_key YOUR_KEY --global
+  # Set PAT in global config
+  beads-azdo-sync config set azure_devops_pat YOUR_PAT --global
 
   # Show config file paths
-  beads-linear-sync config path
+  beads-azdo-sync config path
 
   # List available configuration keys
-  beads-linear-sync config keys"""
+  beads-azdo-sync config keys"""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         """Add config-specific arguments."""
@@ -95,13 +95,13 @@ Subcommands:
             "--global",
             dest="use_global",
             action="store_true",
-            help="Set in global config (~/.config/beads-linear-sync/config.toml)",
+            help="Set in global config (~/.config/beads-azdo-sync/config.toml)",
         )
         set_parser.add_argument(
             "--local",
             dest="use_local",
             action="store_true",
-            help="Set in project config (.beads/linear_sync.toml)",
+            help="Set in project config (.beads/azdo_sync.toml)",
         )
 
         # config list
@@ -144,7 +144,7 @@ Subcommands:
 
         if config_cmd is None:
             # No subcommand - show help
-            print("Usage: beads-linear-sync config <action> [args]")
+            print("Usage: beads-azdo-sync config <action> [args]")
             print("\nActions:")
             print("  get KEY       Get a configuration value")
             print("  set KEY VAL   Set a configuration value")
@@ -308,7 +308,7 @@ Subcommands:
         if not all_values:
             print("No configuration values set")
             print("\nTo set a value:")
-            print("  beads-linear-sync config set KEY VALUE")
+            print("  beads-azdo-sync config set KEY VALUE")
             return 0
 
         print("Configuration values:")
