@@ -1,7 +1,7 @@
-"""Conflict resolution for Beads-Linear sync.
+"""Conflict resolution for Beads-Azure DevOps sync.
 
 This module implements "last writer wins" conflict resolution based on timestamp comparison.
-When both Beads and Linear have changes to the same issue, the most recently updated version
+When both Beads and Azure DevOps have changes to the same issue, the most recently updated version
 becomes the source of truth.
 """
 
@@ -48,8 +48,8 @@ def parse_iso8601_timestamp(timestamp_str: str | None) -> datetime:
 
 def resolve_conflict(
     beads_updated_at: str | datetime | None,
-    linear_updated_at: str | datetime | None,
-) -> Literal["beads", "linear"]:
+    azdo_updated_at: str | datetime | None,
+) -> Literal["beads", "azdo"]:
     """Determine which source wins based on last-modified timestamp.
 
     Implements "last writer wins" strategy: the side with the most recent
@@ -57,10 +57,10 @@ def resolve_conflict(
 
     Args:
         beads_updated_at: Beads issue's updated_at timestamp (ISO 8601 string or datetime)
-        linear_updated_at: Linear issue's updatedAt timestamp (ISO 8601 string or datetime)
+        azdo_updated_at: Azure DevOps work item's updated timestamp (ISO 8601 string or datetime)
 
     Returns:
-        "beads" if Beads was updated more recently, "linear" if Linear was updated
+        "beads" if Beads was updated more recently, "azdo" if Azure DevOps was updated
         more recently. If timestamps are exactly equal, "beads" is returned (Beads wins ties).
 
     Raises:
@@ -70,9 +70,9 @@ def resolve_conflict(
         >>> resolve_conflict("2024-01-01T12:00:00Z", "2024-01-01T11:00:00Z")
         'beads'
         >>> resolve_conflict("2024-01-01T10:00:00Z", "2024-01-01T11:00:00Z")
-        'linear'
+        'azdo'
         >>> resolve_conflict(None, "2024-01-01T11:00:00Z")
-        'linear'
+        'azdo'
         >>> resolve_conflict("2024-01-01T11:00:00Z", None)
         'beads'
         >>> resolve_conflict(None, None)
@@ -86,29 +86,29 @@ def resolve_conflict(
     else:
         beads_dt = parse_iso8601_timestamp(beads_updated_at)
 
-    if isinstance(linear_updated_at, datetime):
-        linear_dt = linear_updated_at
-        if linear_dt.tzinfo is None:
-            linear_dt = linear_dt.replace(tzinfo=UTC)
+    if isinstance(azdo_updated_at, datetime):
+        azdo_dt = azdo_updated_at
+        if azdo_dt.tzinfo is None:
+            azdo_dt = azdo_dt.replace(tzinfo=UTC)
     else:
-        linear_dt = parse_iso8601_timestamp(linear_updated_at)
+        azdo_dt = parse_iso8601_timestamp(azdo_updated_at)
 
     # Last writer wins - if equal, Beads wins (prefer local changes)
-    if beads_dt >= linear_dt:
+    if beads_dt >= azdo_dt:
         return "beads"
     else:
-        return "linear"
+        return "azdo"
 
 
 def get_conflict_info(
     beads_updated_at: str | datetime | None,
-    linear_updated_at: str | datetime | None,
+    azdo_updated_at: str | datetime | None,
 ) -> dict[str, Any]:
     """Get detailed conflict resolution information for debugging/logging.
 
     Args:
         beads_updated_at: Beads issue's updated_at timestamp
-        linear_updated_at: Linear issue's updatedAt timestamp
+        azdo_updated_at: Azure DevOps work item's updated timestamp
 
     Returns:
         Dictionary with parsed timestamps and resolution result
@@ -131,22 +131,22 @@ def get_conflict_info(
     else:
         beads_dt = parse_iso8601_timestamp(beads_updated_at)
 
-    if isinstance(linear_updated_at, datetime):
-        linear_dt = linear_updated_at
-        if linear_dt.tzinfo is None:
-            linear_dt = linear_dt.replace(tzinfo=UTC)
+    if isinstance(azdo_updated_at, datetime):
+        azdo_dt = azdo_updated_at
+        if azdo_dt.tzinfo is None:
+            azdo_dt = azdo_dt.replace(tzinfo=UTC)
     else:
-        linear_dt = parse_iso8601_timestamp(linear_updated_at)
+        azdo_dt = parse_iso8601_timestamp(azdo_updated_at)
 
-    winner = resolve_conflict(beads_updated_at, linear_updated_at)
+    winner = resolve_conflict(beads_updated_at, azdo_updated_at)
 
     # Calculate time difference
-    time_diff = abs((beads_dt - linear_dt).total_seconds())
+    time_diff = abs((beads_dt - azdo_dt).total_seconds())
 
     return {
         "beads_dt": beads_dt,
-        "linear_dt": linear_dt,
+        "azdo_dt": azdo_dt,
         "winner": winner,
         "time_diff_seconds": time_diff,
-        "is_tie": beads_dt == linear_dt,
+        "is_tie": beads_dt == azdo_dt,
     }
